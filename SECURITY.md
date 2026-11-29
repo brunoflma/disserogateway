@@ -10,7 +10,7 @@ PR, commits ou logs.
 
 Relate vulnerabilidades ou incidentes diretamente em canal privado:
 
-- **E-mail:** ferreira.brunomatos@gmail.com
+- **E-mail:** suporte@lexoperandi.com.br
 
 Inclua no relato:
 - Descrição técnica do problema e do impacto;
