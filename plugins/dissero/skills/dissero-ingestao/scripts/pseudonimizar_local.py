@@ -117,7 +117,10 @@ ENDERECO_RX = re.compile(
     r"\b(?P<v>(?:Rua|R\.|Avenida|Av\.|Travessa|Tv\.|Alameda|Al\.|Pra[çc]a|P[çc]a\.|Rodovia|Rod\.|Estrada|Estr\.|"
     r"Largo|Quadra|Q\.|Lote|Sítio|S[íi]tio|Fazenda)\s+[^\n,;]{2,60}?"
     r"(?:,\s*(?:n[º°.o]?\s*)?\d+[A-Za-z]?|\s+n[º°.o]\s*\d+[A-Za-z]?|\s+s/n\b)"
-    r"(?:,\s*(?:apto?\.?|apartamento|sala|bloco|casa|lote|quadra|km|conj\.?|conjunto)\s*[^\n,;]{1,25})?)")
+    r"(?:,\s*(?:apto?\.?|apartamento|sala|bloco|casa|lote|quadra|km|conj\.?|conjunto)\s*[^\n,;]{1,25})?"
+
+
+    r"(?:(?:,\s*[A-ZÀ-Ý][^\n,;]{1,40}){1,3}(?=\s*,?\s*CEP\b))?)")
 
 
 def _telefone_ok(texto, m):
@@ -641,8 +644,10 @@ def _variantes(nome):
     v = {nome, nome.upper(), nome.title()}
     pal = [p for p in nome.split() if not re.fullmatch(_CONECTIVO, p, re.I)]
     if len(pal) >= 3:
-        v.add(pal[0] + " " + pal[-1])
-        v.add((pal[0] + " " + pal[-1]).upper())
+        curta = pal[0] + " " + pal[-1]
+
+
+        v.update({curta, curta.upper(), curta.title()})
     return {x for x in v if len(x) >= 5}
 
 
@@ -771,7 +776,25 @@ def normalizar_partes(bruto):
         raise PartesInvalidas(CODIGO_PARTES_FORMATO, violacoes)
     if ambiguas:
         raise PartesInvalidas(CODIGO_PARTES_AMBIGUAS, ambiguas)
+
+
+
+
+
+    for parte in partes:
+        if _RAZAO_SOCIAL_RX.search(parte["nome"]):
+            continue
+        sig = [p for p in parte["formas"][0].split() if p not in _CONECTIVOS_DE_NOME and p != "e"]
+        if len(parte["formas"][0].split()) >= 3 and len(sig) >= 2 and len(sig[0]) >= 3 and len(sig[-1]) >= 3:
+            curta = sig[0] + " " + sig[-1]
+            if curta not in dono:
+                dono[curta] = -1
+                parte["formas"].append(curta)
     return partes
+
+
+
+_RAZAO_SOCIAL_RX = re.compile(r"(?i)(?:\bS\.?\s?A\.?|\bLTDA\.?|\bEIRELI\b|\bEPP\b|\bME\b|\bS/A\b|\bS\.S\.?)\s*$")
 
 
 def _chave_de_parte(parte):
@@ -1207,6 +1230,61 @@ def _entradas_da_lista(mapping, partes):
     return entradas
 
 
+
+
+
+
+
+
+CODIGO_NOMES_A_REVISAR = "PSEUDONIMIZACAO_COM_NOMES_A_REVISAR"
+_NOME_PROPRIO_SEQ = re.compile(
+    r"(?<![\wÀ-ÿ\[])(?:[A-ZÀ-Ý][a-zà-ÿ'’\-]{1,}(?:\s+(?:d[aeo]s?|e)\s+|\s+)){1,5}[A-ZÀ-Ý][a-zà-ÿ'’\-]{1,}(?![\wÀ-ÿ\]])")
+_CARGO_ANTES = re.compile(r"(?:" + "|".join(_ROTULOS_FORA) + r"|sr\.?|sra\.?|senhor[a]?|min\.?|des\.?|rel\.?)"
+                          r"[\s:,]*$", re.I)
+_PALAVRAS_DE_PECA = frozenset(_norm(p) for p in (
+    "Excelentíssimo", "Excelentíssima", "Senhor", "Senhora", "Meritíssimo", "Juiz", "Juíza", "Direito", "Vara",
+    "Cível", "Criminal", "Comarca", "Tribunal", "Justiça", "Estado", "Poder", "Judiciário", "Ministério", "Público",
+    "Fazenda", "Federal", "Estadual", "Municipal", "Câmara", "Turma", "Seção", "Juizado", "Especial", "Termos",
+    "Nestes", "Pede", "Deferimento", "Código", "Civil", "Processo", "Constituição", "República"))
+
+
+
+
+_ABRE_FRASE = frozenset(_norm(p) for p in (
+    "Em", "No", "Na", "Nos", "Nas", "O", "A", "Os", "As", "Do", "Da", "Dos", "Das", "De", "Ao", "Aos", "E", "Se",
+    "Por", "Para", "Com", "Um", "Uma", "Ele", "Ela", "Eles", "Elas", "Isso", "Esse", "Essa", "Este", "Esta", "Quando",
+    "Como", "Mas", "Já", "Não", "Sim", "Então", "Assim", "Depois", "Antes", "Após", "Segundo", "Conforme"))
+_PREFIXO_DE_LUGAR = frozenset(_norm(p) for p in (
+    "São", "Santa", "Santo", "Lei", "Rua", "Avenida", "Travessa", "Alameda", "Praça", "Rodovia", "Estrada", "Jardim",
+    "Vila", "Bairro", "Parque", "Largo", "Fazenda", "Sítio", "Edifício", "Condomínio", "Hospital", "Escola",
+    "Colégio", "Universidade", "Faculdade", "Igreja", "Clínica", "Instituto"))
+
+
+def _nomes_a_revisar(sanitizado, deny, trechos_substituidos=()):
+    """Quantas sequências de nome próprio sobraram no texto mascarado sem justificativa (só a contagem sai)."""
+    zonas = zonas_protegidas(sanitizado)
+    negados = set().union(*deny.values()) if deny else set()
+    distintos = set()
+    for m in _NOME_PROPRIO_SEQ.finditer(sanitizado):
+        if any(m.start() < f and i < m.end() for i, f in (trechos_substituidos or ())):
+            continue
+        palavras = [_norm(p) for p in re.findall(r"[A-ZÀ-Ý][a-zà-ÿ'’\-]+", m.group(0))]
+        while palavras and palavras[0] in _ABRE_FRASE:
+            palavras = palavras[1:]
+        if len(palavras) < 2 or palavras[0] in _PREFIXO_DE_LUGAR or any(p in _PALAVRAS_DE_PECA for p in palavras):
+            continue
+        if _norm(m.group(0)) in negados or _sem_acento(_norm(m.group(0))) in negados \
+                or any(p in negados or _sem_acento(p) in negados for p in palavras):
+            continue
+        if _CARGO_ANTES.search(sanitizado[max(0, m.start() - 30):m.start()]):
+            continue
+        if _PJ_RX.search(m.group(0) + sanitizado[m.end():m.end() + 14]) \
+                or _zona_de({"inicio": m.start(), "fim": m.end()}, zonas):
+            continue
+        distintos.add(" ".join(palavras))
+    return len(distintos)
+
+
 def auditar_residuos(sanitizado, mapping, trechos_substituidos=(), mapping_base=None, partes=None):
     'Auditoria residual do texto mascarado. Devolve só tipo e contagem, nunca o valor:'
 
@@ -1220,15 +1298,86 @@ def auditar_residuos(sanitizado, mapping, trechos_substituidos=(), mapping_base=
         return {"aprovada": False, "codigo": CODIGO_AUDITORIA_FALHOU, "total_residuos": None,
                 "por_tipo": {}, "valores_conferidos": len(mapping or []),
                 "possiveis_por_tipo": {}, "erro": erro.__class__.__name__}
-    return {"aprovada": not achados, "codigo": CODIGO_RESIDUO if achados else None,
+    try:
+        a_revisar = _nomes_a_revisar(sanitizado or "", _denylist(), trechos_substituidos)
+    except Exception as erro:
+        return {"aprovada": False, "codigo": CODIGO_AUDITORIA_FALHOU, "total_residuos": len(achados),
+                "por_tipo": _contar_por_tipo(achados), "valores_conferidos": len(conferir),
+                "possiveis_por_tipo": _contar_por_tipo(possiveis), "erro": erro.__class__.__name__}
+    codigo = CODIGO_RESIDUO if achados else (CODIGO_NOMES_A_REVISAR if a_revisar else None)
+    return {"aprovada": not achados and not a_revisar, "codigo": codigo,
             "total_residuos": len(achados), "por_tipo": _contar_por_tipo(achados),
             "valores_conferidos": len(conferir),
-            "possiveis_por_tipo": _contar_por_tipo(possiveis)}
+            "possiveis_por_tipo": _contar_por_tipo(possiveis), "nomes_a_revisar": a_revisar}
+
+
+
+
+
+
+
+
+
+ORIGEM_PROPAGACAO = "propagacao"
+
+
+def _propagar(texto, candidatos, lista_partes, zonas):
+    if not candidatos:
+        return []
+    dobrado, origem = _dobrar(texto)
+    minusculas = _minusculas(texto)
+    ocupado = sorted((c["inicio"], c["fim"]) for c in candidatos)
+    palavras_lista = {_chave_de_parte(p): _palavras_da_parte(p) for p in lista_partes or []}
+    vistos, saida = set(), []
+    for c in candidatos:
+        tipo, valor = c["tipo"], str(c["valor"])
+        chave = c.get("chave") or _chave_de_entidade(tipo, valor)
+        buscas = []
+        if tipo in TIPOS_IDENTIFICADOR:
+            rx = _rx_digitos(valor)
+            if rx is not None:
+                buscas.append((rx, texto, None))
+        elif tipo in TIPOS_NOME or tipo in ("EMAIL",):
+            rx = _rx_valor_dobrado(valor)
+            if rx is not None:
+                buscas.append((rx, dobrado, origem))
+        for rx, alvo, mapa in buscas:
+            if (rx.pattern, mapa is None) in vistos:
+                continue
+            vistos.add((rx.pattern, mapa is None))
+            for m in rx.finditer(alvo):
+                ini, fim = (mapa[m.start()], mapa[m.end() - 1] + 1) if mapa is not None else (m.start(), m.end())
+                if any(ini < f and i < fim for i, f in ocupado):
+                    continue
+                if tipo in TIPOS_NOME:
+
+
+
+                    lista = palavras_lista.get(chave, frozenset(_forma_dobrada(valor).split()))
+                    if not _ocorrencia_da_lista_vale(texto, dobrado, m.start(), ini, _forma_dobrada(valor).split(),
+                                                     lista, minusculas):
+                        continue
+                    if len(valor.split()) == 1 and chave not in palavras_lista \
+                            and not _forma_de_nome_proprio(texto, dobrado, m.start(), ini):
+                        continue
+                novo = {"inicio": ini, "fim": fim, "tipo": tipo, "valor": texto[ini:fim], "chave": chave,
+                        "confianca": round(float(c.get("confianca", 0.8)) * 0.95, 3), "origem": ORIGEM_PROPAGACAO}
+                if c.get("canonico"):
+                    novo["canonico"] = c["canonico"]
+                if c.get("origem") not in ORIGENS_FIRMES and _zona_de(novo, zonas):
+                    continue
+                ocupado.append((ini, fim))
+                saida.append(novo)
+    return saida
 
 
 def pseudonimizar_texto(texto, entidades_ner=None, denylist_path=None, sigiloso=True,
                         estrategia="marcador", mascarar_locais=False, excecoes=None,
-                        mapping_base=None, heuristica_nome=True, partes=None):
+                        mapping_base=None, heuristica_nome=True, partes=None, propagar=None):
+
+
+    if propagar is None:
+        propagar = os.environ.get("DSR_PSEUDONIMIZACAO_PROPAGACAO", "1").strip().lower() not in VALORES_DESLIGA
     if not isinstance(texto, str):
         raise ValueError("texto deve ser string")
     if sigiloso is not True:
@@ -1251,6 +1400,8 @@ def pseudonimizar_texto(texto, entidades_ner=None, denylist_path=None, sigiloso=
     candidatos = _sem_sobreposicao(
         _candidatos_deterministicos(texto) + _candidatos_partes(texto, lista_partes) + ner + heur)
     zonas = zonas_protegidas(texto)
+    if propagar:
+        candidatos = _sem_sobreposicao(candidatos + _propagar(texto, candidatos, lista_partes, zonas))
     rotulo_por_entidade, contagem = _semear_mapping_base(mapping_base, lista_partes)
     chaves_partes = {_chave_de_parte(p) for p in lista_partes}
     partes_achadas = set()
@@ -1884,7 +2035,10 @@ def main():
 
 
     auditoria = resultado["auditoria_residual"]
-    if not auditoria.get("aprovada"):
+
+
+    so_nomes = auditoria.get("codigo") == CODIGO_NOMES_A_REVISAR and not auditoria.get("total_residuos")
+    if not auditoria.get("aprovada") and not so_nomes:
         print(json.dumps({"ok": False, "codigo": auditoria.get("codigo") or CODIGO_AUDITORIA_FALHOU,
                           "total_residuos": auditoria.get("total_residuos"),
                           "por_tipo": auditoria.get("por_tipo") or {},
@@ -1934,7 +2088,15 @@ def main():
                       "partes_sem_ocorrencia": resultado["partes_sem_ocorrencia"],
                       "nao_coberto": resultado["nao_coberto"][:2],
                       "sigiloso_saida": resultado["sigiloso_saida"],
-                      "auditoria_residual": {"aprovada": True, "total_residuos": 0},
+
+                      "auditoria_residual": {"aprovada": bool(auditoria.get("aprovada")),
+                                             "total_residuos": auditoria.get("total_residuos") or 0,
+                                             "nomes_a_revisar": auditoria.get("nomes_a_revisar") or 0},
+                      "revisao_pendente": bool(so_nomes),
+                      "orientacao": ("Ficaram nomes próprios sem marcador no texto mascarado, na quantidade acima. "
+                                     "Confira com o advogado, página a página, e acrescente à lista de partes os que "
+                                     "forem de pessoa; o texto mascarado só é lido depois dessa revisão.")
+                      if so_nomes else None,
                       "revisao_humana_obrigatoria": True}, ensure_ascii=False))
     return 0
 

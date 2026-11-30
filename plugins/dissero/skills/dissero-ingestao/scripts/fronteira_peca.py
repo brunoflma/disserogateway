@@ -764,8 +764,8 @@ def main(argv=None):
     ap.add_argument("--limite-trecho", type=int, default=LIMITE_TRECHO)
     try:
         args = ap.parse_args(argv)
-    except SystemExit:
-        return 2
+    except SystemExit as e:
+        return 0 if e.code in (0, None) else 2
 
     if not ligado(args.ligar):
         print(json.dumps({"ok": False, "desligado": True, "versao": VERSAO,

@@ -1,0 +1,37 @@
+{
+  "schema_version": "dsr.agentes_por_area.v1",
+  "nota": "gerado por build/agentes_especialistas.py; nao editar a mao",
+  "transversais": [
+    "recursos-tribunais-superiores"
+  ],
+  "areas": {
+    "administrativo-licitacoes": "dissero:redator-publico",
+    "advocacia-publica": "dissero:redator-publico",
+    "aeronautico": "dissero:redator-civel",
+    "agrario": "dissero:redator-civel",
+    "ambiental": "dissero:redator-publico",
+    "bancario": "dissero:redator-civel",
+    "civel": "dissero:redator-civel",
+    "consumidor": "dissero:redator-civel",
+    "criminal": "dissero:redator-criminal",
+    "desportivo": "dissero:redator-civel",
+    "digital-lgpd": "dissero:redator-civel",
+    "eleitoral": "dissero:redator-publico",
+    "empresarial-recuperacao": "dissero:redator-empresarial-tributario",
+    "etica-oab": "dissero:redator-publico",
+    "execucao-cobranca": "dissero:redator-civel",
+    "familia-sucessoes": "dissero:redator-familia",
+    "imobiliario": "dissero:redator-civel",
+    "internacional-imigracao": "dissero:redator-civel",
+    "leiloes": "dissero:redator-civel",
+    "medico-saude": "dissero:redator-civel",
+    "militar": "dissero:redator-criminal",
+    "notarial-registral": "dissero:redator-civel",
+    "previdenciario": "dissero:redator-previdenciario",
+    "propriedade-intelectual": "dissero:redator-empresarial-tributario",
+    "seguros": "dissero:redator-civel",
+    "trabalhista": "dissero:redator-trabalhista",
+    "transito": "dissero:redator-civel",
+    "tributario-societario": "dissero:redator-empresarial-tributario"
+  }
+}

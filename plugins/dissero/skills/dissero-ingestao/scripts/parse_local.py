@@ -41,7 +41,9 @@
 
 
 
-import sys, os, re, json, tempfile, argparse, zipfile, contextlib, subprocess
+
+
+import sys, os, re, json, math, tempfile, argparse, zipfile, contextlib, subprocess
 import xml.etree.ElementTree as ET
 
 _PASTA_SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -483,6 +485,123 @@ def paginas_fitz(caminho):
     return paginas
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+ERRO_SEM_PDFIUM = "pypdfium2 ausente"
+FAIXA_RODAPE = 0.93
+FONTE_TARJA = 8.0
+
+
+def _importar_pdfium():
+    try:
+        import pypdfium2 as pdfium
+        import pypdfium2.raw as raw
+        return pdfium, raw
+    except ImportError:
+        return None
+    except Exception as e:
+        raise _FalhaCargaPyMuPDF("pypdfium2: %s: %s" % (type(e).__name__, e)) from e
+
+
+def _e_identificador(texto):
+    return bool(_tarja and texto and len(texto) < 60 and any(rx.search(texto) for rx in _tarja.PRESERVAR_SEMPRE))
+
+
+def segmentar_tarja_geometrica(linhas, rotacao=0):
+    'linhas: [(texto, topo_frac, fonte_pt, angulo_graus)] -> os índices das linhas de tarja (regra do Eluxi).'
+
+
+    if rotacao % 360 != 0:
+        return set()
+    tem_ident = any(_e_identificador(t) or (_tarja and any(rx.search(t) for rx in _tarja.PRESERVAR_SEMPRE))
+                    for t, *_ in linhas)
+    saida = set()
+    for i, (t, topo, fonte, ang) in enumerate(linhas):
+        if not t.strip() or _e_identificador(t):
+            continue
+        if abs(ang) > 1 and fonte < FONTE_TARJA:
+            saida.add(i)
+        elif topo >= FAIXA_RODAPE and fonte < FONTE_TARJA and tem_ident:
+            saida.add(i)
+    return saida
+
+
+def _linhas_pdfium(tp, raw, altura):
+    'As linhas da página como o PDFium as separa (ele mesmo põe \\r\\n entre elas), com geometria. Dentro de uma'
+
+
+
+    n = tp.count_chars()
+    texto = tp.get_text_range(0, n) if n else ""
+    linhas = []
+
+    def fechar(ini, fim):
+        bruto = texto[ini:fim].replace("\r", "")
+        idx = [j for j in range(ini, min(fim, n)) if texto[j].strip()]
+        if not idx:
+            if bruto.strip() == "" and fim > ini:
+                linhas.append((bruto, 0.0, 0.0, 0.0))
+            return
+        amostra = idx[:: max(1, len(idx) // 8)]
+        topo = min(altura - tp.get_charbox(j)[3] for j in amostra)
+        fonte = max(raw.FPDFText_GetFontSize(tp, j) for j in amostra)
+        ang = math.degrees(raw.FPDFText_GetCharAngle(tp, idx[0]))
+        ang = ang - 360 if ang > 180 else ang
+        linhas.append((bruto.strip(), topo / altura if altura else 0.0, fonte, ang))
+
+    ini, classe = 0, None
+    for k in range(len(texto) + 1):
+        if k == len(texto) or texto[k] == "\n":
+            fechar(ini, k)
+            ini, classe = k + 1, None
+            continue
+        if texto[k].strip() and k < n:
+            c = raw.FPDFText_GetFontSize(tp, k) < FONTE_TARJA
+            if classe is not None and c != classe:
+                fechar(ini, k)
+                ini = k
+            classe = c
+    return linhas
+
+
+def paginas_pdfium(caminho):
+    """[(numero, texto, [], linhas_de_tarja_geometrica)] pelo pypdfium2 (o PDFium não extrai tabela). Levanta _SemLeitor quando o pypdfium2 falta ou não carrega."""
+    try:
+        mods = _importar_pdfium()
+    except _FalhaCargaPyMuPDF as e:
+        raise _SemLeitor(str(e)) from e
+    if mods is None:
+        raise _SemLeitor(ERRO_SEM_PDFIUM)
+    pdfium, raw = mods
+
+
+    tabelas_por_pagina = {}
+    try:
+        doc = pdfium.PdfDocument(caminho)
+        paginas = []
+        for i in range(len(doc)):
+            page = doc[i]
+            tp = page.get_textpage()
+            linhas = _linhas_pdfium(tp, raw, page.get_height())
+            geo = segmentar_tarja_geometrica(linhas, page.get_rotation())
+            texto = "\n".join(t for t, *_ in linhas)
+            paginas.append((i + 1, texto, tabelas_por_pagina.get(i + 1, []), [linhas[j][0] for j in sorted(geo)]))
+        doc.close()
+    except Exception as e:
+        raise RuntimeError("pypdfium2 falhou ao ler o PDF: %s" % e) from e
+    return paginas
+
+
 def _achar_pdftotext(informado):
     'Caminho do pdftotext pelo `achar()` do triagem_paginas: o informado em `--pdftotext`'
 
@@ -524,8 +643,23 @@ def montar_pdf(paginas, saida):
     'Limpa a tarja pagina a pagina, monta o texto com o marcador de cada pagina e grava.'
 
     blocos, reg = [], _registro_tarja()
-    for numero, texto, tabelas in paginas:
+    for pagina in paginas:
+        numero, texto, tabelas = pagina[:3]
+        geo = pagina[3] if len(pagina) > 3 else []
+
+
         limpo, achado = limpar_tarja_pagina(texto)
+        if geo:
+            depois = limpo
+            for linha in geo:
+                depois = depois.replace(linha, "", 1)
+            depois = re.sub(r"\n{3,}", "\n\n", depois)
+            if depois.strip():
+                g = reg.setdefault("geometrica", {"paginas": [], "linhas_removidas": 0, "caracteres_removidos": 0})
+                g["paginas"].append(numero)
+                g["linhas_removidas"] += len(geo)
+                g["caracteres_removidos"] += len(limpo) - len(depois)
+                limpo = depois
         _somar_tarja(reg, numero, texto, limpo, achado)
         linhas = []
         if limpo.strip():
@@ -546,10 +680,20 @@ def montar_pdf(paginas, saida):
 
 
 def extrair_pdf(caminho, saida_informada, base, pdftotext=None):
-    """PDF -> texto: PyMuPDF primeiro; sem ele, o pdftotext. Devolve (codigo, resposta)."""
-    motor = "fitz"
+    'PDF -> texto: pypdfium2 primeiro (3.6.0); sem ele, o PyMuPDF; sem os dois, o pdftotext. Devolve'
+
+    motor = "pdfium"
     try:
-        paginas = paginas_fitz(caminho)
+        paginas = paginas_pdfium(caminho)
+    except _SemLeitor as sem_pdfium:
+        print("[local] pypdfium2 indisponível (%s); reserva: PyMuPDF" % sem_pdfium, file=sys.stderr)
+        paginas = None
+    except RuntimeError as e:
+        return 1, {"ok": False, "motor": motor, "erro": str(e)}
+    if paginas is None:
+        motor = "fitz"
+    try:
+        paginas = paginas if paginas is not None else paginas_fitz(caminho)
     except _SemLeitor as sem_fitz:
         motor = "pdftotext"
         try:
