@@ -216,18 +216,22 @@ M_CADASTRO = ("[Dissero · detecção] Identificador de pessoa jurídica no pedi
               "Rota paga (comprovante em PDF, CCC, Simples/MEI, SUFRAMA, busca por nome) só "
               "com aval registrado por `scripts/autorizar_cnpja.py`. `[COMPLETAR]` só "
               "DEPOIS de a consulta falhar — e a falha se relata ao advogado.")
-M_DOC = ("[Dissero · detecção] Documento detectado no pedido. Acione a skill dissero-ingestao ANTES "
-         "de ler/analisar/redigir: a sonda decide a rota (Read nativo do Claude para texto e "
+M_DOC = ("[Dissero · detecção] Documento detectado no pedido. ANTES DE ABRIR o documento do cliente: o "
+         "semáforo de dados sensíveis e a pergunta de anonimizar, com o texto fixo (skill dissero-ingestao, "
+         "`references/pseudonimizacao.md`, seção «Antes de ler»); só depois, a leitura. Acione a skill dissero-ingestao "
+         "ANTES de ler/analisar/redigir: a sonda decide a rota (Read nativo do Claude para texto e "
          "PDF curto; extração local para Word e PDF com camada de texto, inclusive sigiloso; "
-         "o Eluxi, OCR da casa, para escaneado, tabelas ou volume). Ilegível ou baixa confiança de "
-         "OCR → escalonar ao advogado; nunca improvisar teor. Modelo: Haiku/Sonnet (OCR/triagem).")
+         "OCR para escaneado, tabelas ou volume). Ilegível ou baixa confiança de "
+         "OCR → escalonar ao advogado; nunca improvisar teor. Modelo: Haiku/Sonnet (OCR/triagem). "
+         "Ao advogado, «sonda» e «semáforo» são nomes internos: diga «verificação do arquivo» e "
+         "«verificação de dados sensíveis, no seu computador».")
 
 
 
 M_DOC_REMOTO = ("[Dissero · detecção] Documento detectado no pedido. Acione a skill dissero-ingestao "
                 "ANTES de ler/analisar/redigir: a sonda decide a rota (Read nativo do Claude para "
                 "texto e PDF curto; extração no ambiente da sessão para Word e PDF com camada de "
-                "texto; o Eluxi, OCR da casa, para escaneado, tabelas ou volume). Esta sessão roda "
+                "texto; OCR para escaneado, tabelas ou volume). Esta sessão roda "
                 "na nuvem: documento SIGILOSO não se processa aqui (a sonda escala, "
                 "`sigiloso_em_nuvem`); indique o Cowork no Desktop ou o Claude Code no computador. "
                 "Ilegível ou baixa confiança de OCR → escalonar ao advogado; nunca improvisar teor. "
@@ -266,8 +270,26 @@ M_FRONTEIRA = ("[Dissero · detecção] Separação de peças no pedido: use "
                "`skills/dissero-ingestao/scripts/fronteira_peca.py`. Ele PROPÕE onde uma peça "
                "acaba e outra começa, ancorado no identificador do tribunal, e devolve tudo "
                "como `a_confirmar` — quem confirma é o advogado, e é assim de propósito.")
+M_AUDITORIA = ("[Dissero · detecção] Pergunta sobre o que o Claude alcança no computador: use "
+               "`skills/dissero-orquestrador/scripts/auditar_ambiente.py` e o método "
+               "`dissero-orquestrador/references/acervo/biblioteca-skills/auditoria-do-ambiente.md`. Ele lê "
+               "conectores, permissões e plugins e devolve só nomes e o risco de cada porta, nunca valor nem "
+               "caminho de pasta. Não altere configuração nenhuma: quem fecha a porta é o advogado.")
+M_CRUZAMENTO = ("[Dissero · detecção] Documentos do cliente contra o relato dele: monte o quadro do relato "
+                "(`dissero-orquestrador/references/acervo/biblioteca-skills/analise-provas.md`, seção «Quadro do "
+                "relato») e confira com `skills/dissero-orquestrador/scripts/conferir_cruzamento.py` antes de "
+                "mostrar. Contradição se diz com o dado e a fonte de cada lado.")
 
 FERRAMENTAS = (
+
+    (re.compile(r"auditoria d\w+ (ambiente|portas|conectores|permiss)|"
+                r"o que (o claude|a ia|o plugin|o dissero) (acessa|alcanca|ve|enxerga)|"
+                r"(meus|quais|os) conectores (instalados|ativos|ligados)|"
+                r"(meu|o) ambiente (esta|e) seguro|permiss\w+ (do claude|que dei|liberad)"), M_AUDITORIA),
+
+    (re.compile(r"(confront|cruz|compar|confer)\w*[^.]{0,40}(relato|versao|o que (o|a) cliente (disse|contou))|"
+                r"(relato|versao) d\w+ cliente[^.]{0,40}(documento|prova)|"
+                r"documentos? a pedir ao cliente|o que falta (provar|para provar)"), M_CRUZAMENTO),
 
 
     (re.compile(r"\bpreparo\b|\bdeserc|porte de remessa|deposito recursal|"
@@ -548,7 +570,7 @@ RAMOS = (
 RAMOS_FRACOS = (RX_C4, RX_GEN, RX_C1_POSTULAR, RX_C1_NOMINAL, RX_C27, RX_CADERNO)
 
 DOC_RX = re.compile(
-    r"\.(pdf|docx?|docm|odt|rtf|pptx?|pptm|odp|xlsx?|xlsm|ods|png|jpe?g|tiff?|bmp|webp)"
+    r"\.(pdf|docx?|docm|odt|rtf|txt|pptx?|pptm|odp|xlsx?|xlsm|ods|png|jpe?g|tiff?|bmp|webp)"
     r"([^a-z0-9]|$)", re.I)
 
 
@@ -689,9 +711,42 @@ def sugerir_area(prompt, cenario_casou=False):
         return ""
 
 
+def opcao_especialistas(prompt):
+    'Aviso quando o advogado diz a frase dos agentes especialistas (piloto da 3.6.0), ou "". A frase vem do'
+
+
+    try:
+        pasta = os.path.dirname(os.path.abspath(__file__))
+        if pasta not in sys.path:
+            sys.path.insert(0, pasta)
+        import escolha_especialistas as opc
+        ler = opc.estado_dito
+    except Exception:
+        frases = {"ligado": "usar os agentes especialistas", "desligado": "sem os agentes especialistas"}
+
+        def ler(texto):
+            ditos = [e for e, f in frases.items() if normalizar(f) in normalizar(texto)]
+            return ditos[0] if len(ditos) == 1 and not texto.rstrip().endswith("?") else None
+    p = normalizar(prompt)
+    if RX_META.search(p):
+        return ""
+    estado = ler(prompt)
+    if not estado:
+        return ""
+    ditos = [estado]
+    acao = "ligar" if estado == "ligado" else "desligar"
+    return (f"O advogado disse a frase para {acao} os agentes especialistas neste caso. Grave a opção com as palavras "
+            f"dele (`escolha_especialistas.py registrar --estado {ditos[0]} --palavras \"<o que ele escreveu>\"`, na "
+            "skill de petição ou na de caso complexo, com a raiz do caso registrada) e siga a regra de disparo: "
+            "`carregar_recurso` de `dissero-orquestrador/references/acervo/papeis/disparo.md`.")
+
+
 def montar_contexto(prompt):
     """Mensagem final (cenário + documento + cadastro + rodapé) ou "" quando nada casa."""
     partes = []
+    esp = opcao_especialistas(prompt)
+    if esp:
+        partes.append(esp)
     ctx = classificar(prompt)
     if ctx:
         partes.append(ctx)

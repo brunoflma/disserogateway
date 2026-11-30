@@ -88,6 +88,7 @@
 
 
 
+
 import sys, os, json, re, tempfile, hashlib, glob, base64, zipfile
 import html
 import array, bisect, codecs, time, unicodedata
@@ -2736,6 +2737,54 @@ def _varredura_bloqueia(evento, alvo, origens=()):
 
 
 
+TIPOS_MARCADOR = ("CPF", "CNPJ", "PIS", "CNJ", "OAB", "PESSOA", "LOCAL",
+                  "EMAIL", "TELEFONE", "CEP", "RG", "ENDERECO", "CONTA", "DATA_NASC")
+_MARCADOR_RX = re.compile(r"\[(?:" + "|".join(TIPOS_MARCADOR) + r")_\d+\]")
+
+
+_PARTES_DE_TEXTO = re.compile(r"^word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml$")
+
+
+def _texto_de_todas_as_partes(caminho):
+    'Texto do corpo, cabeçalhos, rodapés, notas e comentários do .docx, sem o texto apagado por alteração controlada'
+
+    try:
+        if os.path.getsize(caminho) > 50_000_000:
+            return ""
+        partes = []
+        with zipfile.ZipFile(caminho) as z:
+            for nome in z.namelist():
+                if _PARTES_DE_TEXTO.match(nome):
+                    xml = z.read(nome).decode("utf-8", "replace")
+                    xml = re.sub(r"<w:delText\b[^>]*>.*?</w:delText>", "", xml, flags=re.S)
+                    partes.append(html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", xml))))
+        return "\n".join(partes)
+    except Exception:
+        return ""
+
+
+def _marcador_restante(evento, alvo, origens=()):
+    """Motivo do deny quando o .docx que sai ainda traz marcador da anonimização, ou None. Fail-open na leitura."""
+    try:
+        caminhos = _candidatos_docx(evento, alvo, origens)
+    except Exception:
+        return None
+    for caminho in caminhos:
+        achados = sorted(set(_MARCADOR_RX.findall(_texto_de_todas_as_partes(caminho))))
+        if achados:
+            exemplo = ", ".join(achados[:4]) + (f" e mais {len(achados) - 4}" if len(achados) > 4 else "")
+            return (f"Entrega de PEÇA BLOQUEADA: MARCADOR DA ANONIMIZAÇÃO em {os.path.basename(caminho)} "
+                    f"({exemplo}). A minuta foi escrita sobre o texto mascarado e ainda não recebeu os nomes reais. "
+                    f"Rode a reversão no texto da peça (`pseudonimizar_local.py --reverter`, na raiz local segura, "
+                    f"com o mapa do documento), gere o .docx de novo e entregue o novo.")
+    return None
+
+
+
+
+
+
+
 
 
 
@@ -4602,6 +4651,7 @@ def _decidir_plugin(evento, tool_name, cwd):
 
 
 
+
 def _decidir_minuta(evento, tool_name, cwd):
     """O deny por texto oculto no .docx que sai, ou None. Nunca levanta."""
     try:
@@ -4618,7 +4668,7 @@ def _decidir_minuta(evento, tool_name, cwd):
                 origens = _origens_da_entrega(tool_name, tool_input, _cwd_da_chamada(tool_name, tool_input, cwd))
             except Exception:
                 origens = []
-            oculto = _varredura_bloqueia(resolvido, alvo, origens)
+            oculto = _varredura_bloqueia(resolvido, alvo, origens) or _marcador_restante(resolvido, alvo, origens)
     except Exception:
         return None
     return _deny(oculto) if oculto else None

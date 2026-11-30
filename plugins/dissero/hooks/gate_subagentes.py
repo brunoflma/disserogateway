@@ -59,6 +59,11 @@ except Exception:
     caso_raiz = None
 
 try:
+    import escolha_especialistas as _opcao
+except Exception:
+    _opcao = None
+
+try:
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
 except Exception:
@@ -204,12 +209,12 @@ def teto(autorizacao):
 
 
 
-TIPO_LEITOR = "dissero:leitor-de-bloco"
+TIPO_LEITOR = "dissero:leitor-de-documentos"
 USO_LEITURA = "leitura_em_blocos"
 CONSUMO_LEITURA = "LEITURA_EM_BLOCOS.jsonl"
 
 
-_MARCA_LEITOR = re.compile(r"\A\s*\[Dissero · leitor de bloco (\d+)/(\d+) · ([0-9a-f]{16})\]")
+_MARCA_LEITOR = re.compile(r"\A\s*\[Dissero · leitor de documentos (\d+)/(\d+) · ([0-9a-f]{16})\]")
 
 
 def leitura_por_documento(autorizacao):
@@ -322,6 +327,119 @@ _SECAO_NOVA = {
 }
 
 
+
+
+
+
+
+try:
+    import agentes_dissero as _agentes
+except Exception:
+    _agentes = None
+
+
+def _marca_do_agente(nome):
+    return re.compile(r"\A\s*\[Dissero · " + re.escape(nome) + r"(?: · [^\]\n]*)?\]")
+
+
+def _opcao_desligada(evento):
+    'Motivo (str) quando o advogado não ligou os agentes especialistas neste caso, ou None (piloto da 3.6.0:'
+
+    if _opcao is None:
+        motivo = "o registro da opção não se lê nesta cópia"
+    else:
+        try:
+            arq = _na_raiz(_opcao.NOME, _cwd(evento), evento.get("session_id"))
+            sim, motivo = _opcao.ligado(arq)
+        except Exception:
+            sim, motivo = False, "o registro da opção não se lê"
+        if sim:
+            return None
+    frase = _opcao.FRASES["ligado"] if _opcao is not None else "usar os agentes especialistas"
+    return (f"Os agentes especialistas do Dissero só trabalham quando o advogado pede, com a frase «{frase}» "
+            f"registrada neste caso ({motivo}). Faça esta fase no fio principal, como de costume; o Conselho segue "
+            "pelo agente geral. Não ofereça a opção nem a ligue por ele.")
+
+
+def conferir_tipo(evento):
+    """Motivo de negação (str) para Agent de tipo do Dissero fora das regras, ou None."""
+    entrada = evento.get("tool_input") if isinstance(evento.get("tool_input"), dict) else {}
+    tipo = entrada.get("subagent_type")
+    if _agentes is None:
+        if _full_str(tipo) and tipo.strip().lower().startswith("dissero:") and tipo.strip() != TIPO_LEITOR:
+            return "A lista dos agentes do Dissero não carregou nesta cópia; o agente do plugin não pode ser usado agora."
+        return None
+    try:
+        cinto = _agentes.cinto_de(tipo)
+    except Exception:
+        return None
+    if cinto in (None, "leitor"):
+        return None
+    if cinto == "desconhecido":
+        return (f"Tipo de agente «{str(tipo).strip()}» não é um dos agentes do Dissero. Use um dos tipos do plugin, "
+                "ou o agente geral com o papel no pedido.")
+    if cinto in ("redator", "julgador"):
+        desligada = _opcao_desligada(evento)
+        if desligada:
+            return desligada
+    nome = str(tipo).strip()[len(_agentes.PREFIXO):]
+    prompt = entrada.get("prompt") if _full_str(entrada.get("prompt")) else ""
+
+
+    if cinto != "redator" and _marca_do_agente(nome).match(prompt):
+        return _forma_do_pedido(cinto, nome, prompt)
+    if cinto == "redator" and prompt:
+        try:
+            import gate_entrega_subagente as ges
+            cap = ges.capitulo_do_briefing(prompt)
+            erros = ges.validar_briefing(prompt) if cap else None
+        except Exception:
+            return None
+        if cap is not None:
+            if not erros:
+                return None
+            codigos = ", ".join(dict.fromkeys(e["codigo"] for e in erros))
+            detalhes = "; ".join(e["detalhe"] for e in erros)
+            return (f"Briefing do redator de capítulo recusado ({codigos}): {detalhes}. Preencha o HANDOFF_CAP_{cap} "
+                    "pelo Template 3 antes de despachar.")
+        if _marca_do_agente(nome).match(prompt):
+
+
+            if _HANDOFF_EM_QUALQUER_LUGAR.search(prompt):
+                return ("O HANDOFF do capítulo tem de vir logo depois da marca e da linha «Regras:», sem nada entre "
+                        "eles. Monte o pedido de novo nessa ordem e despache.")
+            return _forma_do_pedido(cinto, nome, prompt)
+    exigido = f"[Dissero · {nome} · <código do caso>]"
+    extra = " ou pelo cabeçalho do HANDOFF do capítulo" if cinto == "redator" else ""
+    return (f"O pedido ao agente {str(tipo).strip()} tem de começar pela marca {exigido}{extra}; na linha seguinte, "
+            "«Regras:» com os recursos; depois, o briefing completo. Monte o pedido de novo nessa forma e despache.")
+
+
+
+_HANDOFF_EM_QUALQUER_LUGAR = re.compile(r"^\s*#\s*HANDOFF\s*[—–-]\s*CAP", re.M | re.I)
+_REGRAS_LOGO_DEPOIS = re.compile(r"\A[^\n]*\](?:[ \t]*\n)+[ \t]*Regras:[ \t]*(?:\S|\n[ \t]*[-*]?[ \t]*\S)")
+ASSENTOS_DO_JULGADOR = frozenset(("relator", "merito", "coerencia", "escrita", "conformidade", "vogal5", "vogal6", "light"))
+
+
+def _sem_acento(t):
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(c)).casefold()
+
+
+def _forma_do_pedido(cinto, nome, prompt):
+    """Motivo (str) quando o pedido com a marca não tem a forma fixada, ou None."""
+    if not _REGRAS_LOGO_DEPOIS.match(prompt.lstrip()):
+        return (f"Depois da marca do agente {_agentes.PREFIXO}{nome}, a linha seguinte é «Regras:» com os recursos que "
+                "ele carrega pelo conector; depois vem o briefing. Monte o pedido de novo nessa forma e despache.")
+    if cinto == "julgador":
+        partes = [p.strip() for p in prompt.lstrip().split("]", 1)[0].split("·")]
+        assento = _sem_acento(partes[3]) if len(partes) >= 4 else ""
+        if assento not in ASSENTOS_DO_JULGADOR:
+            return ("A marca do julgador termina pelo assento: relator, merito, coerencia, escrita, conformidade, "
+                    "vogal5, vogal6 ou light (por exemplo «[Dissero · julgador · caso-… · merito]»).")
+    return None
+
+
 def decidir(evento, ledger_path=None, autorizacao_path=None):
     """Núcleo: evento PreToolUse → dict de deny, dict de aviso OU None (sem decisão)."""
     if not isinstance(evento, dict):
@@ -330,6 +448,9 @@ def decidir(evento, ledger_path=None, autorizacao_path=None):
     if not (_full_str(tool) and tool.strip() in TOOLS_SUBAGENTE):
         return None
 
+    motivo_tipo = conferir_tipo(evento)
+    if motivo_tipo:
+        return _deny(motivo_tipo)
     briefing = conferir_briefing(evento)
     if briefing and briefing[0] == "deny":
         return _deny(briefing[1])

@@ -449,6 +449,70 @@ def classificar_encerramento(movimentos: Iterable[Any], tribunal: str) -> dict[s
     }
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+def _codigo_tpu(valor: Any) -> int | None:
+    if isinstance(valor, bool):
+        return None
+    if isinstance(valor, int):
+        return valor if valor > 0 else None
+    if isinstance(valor, str) and valor.strip().isascii() and valor.strip().isdigit():
+        return int(valor.strip()) or None
+    if isinstance(valor, Mapping):
+        return _codigo_tpu(valor.get("codigo"))
+    return None
+
+
+def classe_e_assuntos(fonte: Any) -> dict[str, Any]:
+    """{"classe": código ou None, "assuntos": [códigos, na ordem, sem repetir]} do `_source` de um processo."""
+    if not isinstance(fonte, Mapping):
+        return {"classe": None, "assuntos": []}
+    assuntos: list[int] = []
+    bruto = fonte.get("assuntos")
+    pilha = list(bruto) if isinstance(bruto, list) else [bruto] if isinstance(bruto, Mapping) else []
+    while pilha:
+        item = pilha.pop(0)
+        if isinstance(item, list):
+            pilha[0:0] = item
+            continue
+        cod = _codigo_tpu(item)
+        if cod is not None and cod not in assuntos:
+            assuntos.append(cod)
+    return {"classe": _codigo_tpu(fonte.get("classe")), "assuntos": assuntos}
+
+
+def nivel_sigilo(fonte: Any) -> int | None:
+    'O `nivelSigilo` do processo (long, glossário oficial), ou None quando falta ou não é número. O glossário não'
+
+
+    if not isinstance(fonte, Mapping):
+        return None
+    v = fonte.get("nivelSigilo")
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v if v >= 0 else None
+    if isinstance(v, str) and v.strip().isascii() and v.strip().isdigit():
+        return int(v.strip())
+    return None
+
+
 def validar_cobertura(coverage: Mapping[str, Any]) -> list[str]:
     """Validador estrutural curto, para quem não carrega o JSON Schema."""
     errors: list[str] = []

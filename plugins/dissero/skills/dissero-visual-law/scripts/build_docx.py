@@ -41,9 +41,11 @@ colado no corpo · 8 jusmanizer.py ausente ·
 9 MINUTA COM PENDÊNCIAS de peça com tese jurídica sem a escolha do advogado (minuta rápida ou
 método completo) ou, no método completo, com etapa anterior à redação ou a pesquisa de
 jurisprudência por fazer, ou com o registro da pesquisa que deixou de valer (por exemplo, o
-arquivo de achados mudou depois do registro): a primeira linha diz a causa real e o remédio.
+arquivo de achados mudou depois do registro): a primeira linha diz a causa real e o remédio ·
+10 texto com marcador da anonimização («[PESSOA_1]»), na peça final e na MINUTA COM PENDÊNCIAS:
+rode a reversão e gere de novo.
 Na MINUTA COM PENDÊNCIAS, 2 também quando a marca não ficou gravada (o arquivo é apagado).
-Recusa anterior à escrita (3, 4, 5, 7, 9, fora do --check): nada é gerado, o .docx anterior no
+Recusa anterior à escrita (3, 4, 5, 7, 9, 10, fora do --check): nada é gerado, o .docx anterior no
 caminho de saída é renomeado para `<nome>.DEFASADO.docx` (substituindo um defasado mais antigo)
 e a última linha da saída repete a parada. 5 por arquivo de saída em uso não renomeia nada.
 """
@@ -96,6 +98,13 @@ except Exception:
 
 
 EXIT_FALTA_ESCOLHA_OU_ETAPA = 9
+
+
+
+EXIT_MARCADOR_ANONIMIZACAO = 10
+TIPOS_MARCADOR_ANON = ("CPF", "CNPJ", "PIS", "CNJ", "OAB", "PESSOA", "LOCAL",
+                       "EMAIL", "TELEFONE", "CEP", "RG", "ENDERECO", "CONTA", "DATA_NASC")
+MARCADOR_ANON_RX = re.compile(r"\[(?:" + "|".join(TIPOS_MARCADOR_ANON) + r")_\d+\]")
 
 
 
@@ -414,6 +423,20 @@ def build(md_path, out_docx, identidade=False, force=False, check_only=False,
         src = f.read()
 
     src = core.normalizar_datas(src)
+
+
+    _marc_anon = sorted(set(MARCADOR_ANON_RX.findall(src.replace("\\_", "_").replace("\\[", "[").replace("\\]", "]"))))
+    if _marc_anon:
+
+
+
+        _ex = ", ".join(_marc_anon[:4]) + (f" e mais {len(_marc_anon) - 4}" if len(_marc_anon) > 4 else "")
+        parar_por_parada(
+            f"PARADA: a peça ainda traz {len(_marc_anon)} marcador(es) da anonimização ({_ex}).\n"
+            "  A redação correu sobre o texto mascarado. Antes do Visual Law, devolva os nomes reais ao texto da "
+            "peça pela reversão (`pseudonimizar_local.py --reverter`, na raiz local segura, com o mapa do "
+            "documento) e gere de novo a partir do texto revertido.",
+            EXIT_MARCADOR_ANONIMIZACAO, out_docx, check_only)
 
     if minuta_pendencias and escolha_do_metodo is not None:
 

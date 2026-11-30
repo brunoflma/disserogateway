@@ -52,9 +52,17 @@
 
 
 
+
+
+
+
 import sys, os, json, argparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import escolha_anonimizacao as _anon
+except Exception:
+    _anon = None
 
 
 
@@ -74,9 +82,9 @@ except Exception:
 
 
 USO_LEITURA = "leitura_em_blocos"
-MARCA_LEITOR = "[Dissero · leitor de bloco {k}/{n} · {doc}]"
+MARCA_LEITOR = "[Dissero · leitor de documentos {k}/{n} · {doc}]"
 
-TIPO_LEITOR = "dissero:leitor-de-bloco"
+TIPO_LEITOR = "dissero:leitor-de-documentos"
 
 
 try:
@@ -105,6 +113,83 @@ def contar_paginas_pdf(caminho):
     n = max(contagens) if contagens else 0
     n = max(n, soltas)
     return n or None
+
+
+_MARCA_PAGINA = None
+LINHAS_POR_PAGINA_VIRTUAL = 50
+NUMERACAO_FORA_DE_ORDEM = "fora_de_ordem"
+
+
+def _raiz_segura_pseudo():
+    """A raiz local segura da pseudonimização (a mesma regra do pseudonimizar_local.py e do gate de sigilo)."""
+    if os.environ.get("DSR_PSEUDONIMIZACAO_LOCAL_ROOT"):
+        base = os.environ["DSR_PSEUDONIMIZACAO_LOCAL_ROOT"]
+    elif os.environ.get("LOCALAPPDATA"):
+        base = os.path.join(os.environ["LOCALAPPDATA"], "Dissero", "pseudonimizacao")
+    else:
+        base = os.path.join(os.path.expanduser("~"), ".local", "share", "dissero", "pseudonimizacao")
+    return os.path.realpath(os.path.abspath(base))
+
+
+def no_derivado(caminho):
+    """O arquivo está numa pasta «derivado» (ou «derivados») da raiz local segura? Só ali mora o texto mascarado."""
+    try:
+        destino = os.path.normcase(os.path.realpath(os.path.abspath(caminho)))
+        base = os.path.normcase(_raiz_segura_pseudo())
+        if os.path.commonpath([destino, base]) != base:
+            return False
+        rel = os.path.relpath(destino, base).split(os.sep)
+        return any(p.lower() in ("derivado", "derivados") for p in rel[:-1])
+    except (ValueError, OSError):
+        return False
+
+
+def caso_com_anonimizacao(raiz=None):
+    """O caso tem documento que o advogado mandou anonimizar (o registro da escolha traz um «sim»)?"""
+    if _anon is None:
+        return False
+    try:
+        reg = _anon._ler(_anon._caminho(raiz))
+        return any((d or {}).get("resposta") == "sim" for d in reg.get("documentos", {}).values())
+    except Exception:
+        return False
+
+
+class PaginasVirtuais(dict):
+    """Mapa de páginas virtuais (faixas fixas de linhas) para texto sem marca de página."""
+
+
+def paginas_do_derivado(caminho):
+    '{página: (linha inicial, número de linhas)} do texto mascarado, pelas marcas «--- Página N ---» que a extração'
+
+    import re as _re
+    global _MARCA_PAGINA
+    if _MARCA_PAGINA is None:
+        _MARCA_PAGINA = _re.compile(r"^-{3}\s*P[áa]gina\s+(\d+)\s*-{3}\s*$", _re.I)
+    try:
+        with open(caminho, encoding="utf-8", errors="replace") as fh:
+            linhas = fh.read().splitlines()
+    except OSError:
+        return None
+    inicios = [(int(m.group(1)), i + 1) for i, ln in enumerate(linhas) for m in [_MARCA_PAGINA.match(ln.strip())] if m]
+    if not inicios:
+
+
+        if not linhas:
+            return None
+        n = LINHAS_POR_PAGINA_VIRTUAL
+        mapa = PaginasVirtuais({k + 1: (k * n + 1, min(n, len(linhas) - k * n)) for k in range((len(linhas) + n - 1) // n)})
+        return mapa
+    numeros = [num for num, _l in inicios]
+    if any(b <= a for a, b in zip(numeros, numeros[1:])):
+
+
+        return NUMERACAO_FORA_DE_ORDEM
+    mapa = {}
+    for k, (num, ini) in enumerate(inicios):
+        fim = inicios[k + 1][1] - 1 if k + 1 < len(inicios) else len(linhas)
+        mapa[num] = (ini, fim - ini + 1)
+    return mapa
 
 
 def id_do_documento(caminho):
@@ -192,7 +277,7 @@ BLOCO_PAGINAS = 20
 
 
 BLOCO_MAXIMO = 20
-ROTAS = ("eluxi", "read")
+ROTAS = ("eluxi", "read", "derivado")
 
 OVERLAP_PAGINAS = 3
 
@@ -338,7 +423,7 @@ def montar_blocos(paginas, pagina_inicial=1, bloco=BLOCO_PAGINAS, overlap=OVERLA
     return blocos
 
 
-def anotar_rota(blocos, rota, arquivo=None, processo=None):
+def anotar_rota(blocos, rota, arquivo=None, processo=None, mapa=None):
     'Acrescenta a cada bloco a INSTRUÇÃO de leitura da rota escolhida.'
 
 
@@ -353,6 +438,15 @@ def anotar_rota(blocos, rota, arquivo=None, processo=None):
         ini, fim = b["paginas"]
         if rota == "read":
             b["instrucao"] = f'Read(file_path="{alvo}", pages="{ini}-{fim}")'
+        elif rota == "derivado":
+
+            presentes = [n for n in range(ini, fim + 1) if mapa and n in mapa]
+            if presentes:
+                l_ini = mapa[presentes[0]][0]
+                l_fim = mapa[presentes[-1]][0] + mapa[presentes[-1]][1] - 1
+                b["instrucao"] = f'Read(file_path="{alvo}", offset={l_ini}, limit={l_fim - l_ini + 1})'
+            else:
+                b["instrucao"] = f'Read(file_path="{alvo}", offset=<linha da página {ini}>, limit=<linhas até a {fim}>)'
         else:
             b["instrucao"] = (f'ler_markdown(processo="{proc}", pagina_inicio={ini}, '
                               f'pagina_fim={fim})')
@@ -423,6 +517,41 @@ def main(argv=None):
         return _saida({"ok": False, "erro": f"--overlap {overlap} deve ser MENOR que --bloco "
                                             f"{bloco}: sobreposição que iguala o bloco não avança"}, 2)
 
+
+
+    if _s(args.arquivo) and os.path.isfile(args.arquivo) and _anon is not None and _anon.marcado(args.arquivo):
+        return _saida({"ok": False, "acao": "anonimizacao_pedida", "codigo": "anonimizacao_pedida",
+                       "erro": "o advogado pediu a anonimização deste documento: planeje sobre o texto mascarado "
+                               "(--rota derivado --arquivo <texto mascarado>), nunca sobre o original ou o texto "
+                               "extraído dele"}, 1)
+
+
+    if args.rota in ("eluxi", "read") and caso_com_anonimizacao(args.raiz):
+        if args.rota == "eluxi" or not (_s(args.arquivo) and os.path.isfile(args.arquivo)):
+            return _saida({"ok": False, "acao": "anonimizacao_pedida", "codigo": "anonimizacao_pedida",
+                           "erro": "este caso tem documento que o advogado mandou anonimizar: a leitura em nuvem não "
+                                   "serve, e a leitura de PDF exige o arquivo no disco (--arquivo com o caminho que "
+                                   "existe) para conferir que ele não é o anonimizado"}, 1)
+    mapa = None
+    if args.rota == "derivado":
+        if not (_s(args.arquivo) and os.path.isfile(args.arquivo)):
+            return _saida({"ok": False, "erro": "--rota derivado exige --arquivo com o texto mascarado no disco"}, 2)
+        if not no_derivado(args.arquivo):
+            return _saida({"ok": False, "codigo": "derivado_fora_da_pasta",
+                           "erro": "o texto mascarado mora numa pasta «derivado» da raiz local segura da "
+                                   "pseudonimização; este arquivo está fora dela"}, 2)
+        mapa = paginas_do_derivado(args.arquivo)
+        if mapa == NUMERACAO_FORA_DE_ORDEM:
+            return _saida({"ok": False, "codigo": "paginas_fora_de_ordem",
+                           "erro": "a numeração de página do texto mascarado repete ou volta (dois documentos juntos?): "
+                                   "pseudonimize cada documento num arquivo próprio e planeje um por vez"}, 2)
+        if not mapa:
+            return _saida({"ok": False, "erro": "o texto mascarado está vazio ou não se lê"}, 2)
+        if isinstance(mapa, PaginasVirtuais) and args.paginas != len(mapa):
+            return _saida({"ok": False, "codigo": "paginas_virtuais",
+                           "erro": f"o texto mascarado não tem marca de página (Word): ele se lê em {len(mapa)} faixas "
+                                   f"de {LINHAS_POR_PAGINA_VIRTUAL} linhas; planeje com --paginas {len(mapa)}"}, 2)
+
     base = {"ok": True, "paginas": args.paginas, "pagina_inicial": args.pagina_inicial,
             "limiar": limiar, "bloco": bloco, "overlap": overlap, "demanda": args.demanda,
             "rota": args.rota}
@@ -447,7 +576,7 @@ def main(argv=None):
     base["ancoras_no_indice"] = len(ancoras)
 
     blocos = anotar_rota(montar_blocos(args.paginas, args.pagina_inicial, bloco, overlap, ancoras),
-                         args.rota, args.arquivo, args.processo)
+                         args.rota, args.arquivo, args.processo, mapa)
     agentes = len(blocos) + (1 if args.sintese_subagente else 0)
     if ler_aval is None:
 
@@ -486,7 +615,7 @@ def main(argv=None):
         motivo_auto = (f"a autorização pelo pedido usa os blocos padrão ({BLOCO_PAGINAS} páginas, sobreposição "
                        f"de {OVERLAP_PAGINAS}); com outro tamanho, peça o aval expresso")
     else:
-        reais = contar_paginas_pdf(args.arquivo)
+        reais = (max(mapa) if mapa else None) if args.rota == "derivado" else contar_paginas_pdf(args.arquivo)
         if not reais:
             motivo_auto = "não deu para contar as páginas do arquivo: peça o aval expresso"
         elif args.paginas > reais:

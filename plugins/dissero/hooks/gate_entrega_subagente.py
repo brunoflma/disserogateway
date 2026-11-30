@@ -195,6 +195,9 @@ def _mesmo_cap(a, b):
     return str(a).strip().upper() == str(b).strip().upper()
 
 
+_MARCA_DO_AGENTE = re.compile(r"\A\s*\[Dissero · [^\]\n]*\]")
+
+
 def capitulo_do_briefing(texto):
     'O número do capítulo quando o texto É o briefing do agente de capítulo, ou None.'
 
@@ -202,6 +205,18 @@ def capitulo_do_briefing(texto):
 
 
     texto = (texto or "").lstrip("﻿")
+
+
+
+    if _MARCA_DO_AGENTE.match(texto):
+
+        texto = _MARCA_DO_AGENTE.sub("", texto, count=1)
+
+
+
+
+        texto = re.sub(r"\A(?:\s*\n)*[ \t]*Regras:[^\n]*(?:\n[ \t]*(?:[-*•][ \t]*)?[^\s]*(?:/|\.md)[^\n]*)*(?:\n|\Z)",
+                       "", texto, count=1)
     primeira = next((ln for ln in texto.splitlines() if ln.strip()), "")
     m = MARCA_CAPITULO.match(primeira)
     if m:

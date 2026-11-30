@@ -1223,8 +1223,8 @@ def main(argv=None):
     ap.add_argument("--schema", default=SCHEMA_PADRAO)
     try:
         args = ap.parse_args(argv)
-    except SystemExit:
-        return 2
+    except SystemExit as e:
+        return 0 if e.code in (0, None) else 2
 
     if args.validar:
         try:

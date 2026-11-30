@@ -20,19 +20,48 @@ if [ ! -e "$_f" ]; then
   # qualquer nome («Sigilo», «settings»). Expansão do próprio bash, sem processo.
   _T="${_IN#*\"tool_input\"}"
   _ALVO=""
+  # Anonimização (3.6.0, F81): com alguma marca na pasta, TODA ferramenta sobe o Python, que nega a que alcança o
+  # arquivo marcado (leitura, busca, terminal, conector; revisão adversarial, 29/11: antes só a leitura). Sem marca,
+  # glob literal, nada muda. A pasta base do Python é a de DSR_CASO_BASE ou a pessoal do sistema (USERPROFILE no
+  # Windows), que pode não ser o $HOME do bash: as duas são procuradas.
+  _bs='\'; _UP="${USERPROFILE:-}"; _UP=${_UP//"$_bs"//}
+  for _base in "${DSR_CASO_BASE:-}" "${_UP:+$_UP/.dissero}" "${HOME:+$HOME/.dissero}"; do
+    [ -n "$_base" ] || continue
+    for _a in "$_base/anonimizacao"/*.sim; do break; done
+    [ -e "$_a" ] && { _ALVO=1; break; }
+    [ -n "${DSR_CASO_BASE:-}" ] && break
+  done
   shopt -s nocasematch
+  # Pergunta antes da leitura (29/11): a leitura direta de documento sobe o Python sempre, que confere se o advogado já
+  # respondeu à pergunta de anonimizar aquele documento.
+  case "$_IN" in
+    *'"tool_name":"Read"'*|*'"tool_name": "Read"'*)
+      case "$_T" in *'.pdf"'*|*'.docx"'*|*'.doc"'*|*'.docm"'*|*'.odt"'*|*'.rtf"'*|*'.txt"'*) _ALVO=1 ;; esac ;;
+    # Pedido de texto ao conector (F86): na cópia completa o Python o troca pelo arquivo que veio com ela.
+    *'__carregar_recurso"'*) _ALVO=1 ;;
+  esac
   # Comando que não coube nos 8 KB lidos: o alvo pode estar depois do enchimento, e o Python confere a
   # entrada inteira. Ferramenta de arquivo traz o caminho antes do conteúdo e fica no caminho rápido.
   if [ "${#_IN}" -ge 8192 ]; then
     case "$_IN" in
-      *'"tool_name":"Write"'*|*'"tool_name": "Write"'*|*'"tool_name":"Edit"'*|*'"tool_name": "Edit"'*|*'"tool_name":"MultiEdit"'*|*'"tool_name": "MultiEdit"'*|*'"tool_name":"Read"'*|*'"tool_name": "Read"'*|*'"tool_name":"NotebookEdit"'*|*'"tool_name": "NotebookEdit"'*) ;;
+      *'"tool_name":"Write"'*|*'"tool_name": "Write"'*|*'"tool_name":"Edit"'*|*'"tool_name": "Edit"'*|*'"tool_name":"MultiEdit"'*|*'"tool_name": "MultiEdit"'*|*'"tool_name":"Read"'*|*'"tool_name": "Read"'*|*'"tool_name":"NotebookEdit"'*|*'"tool_name": "NotebookEdit"'*)
+        # 3.6.0 (revisão adversarial da etapa 1): a ordem dos campos do evento não foi medida, e o agent_type de um
+        # agente do Dissero pode vir depois do conteúdo. Lê-se o resto num «cat» só (em bloco: o «read» do bash lê o
+        # tubo byte a byte e levava 1,8 s em 500 KB) e só se sobe o Python se o tipo for do Dissero; a gravação
+        # grande do fio principal continua sem Python. O «$(…)» tira só quebras de linha finais, que o JSON não usa.
+        _R="$(cat)"
+        _IN="$_IN$_R"
+        case "$_IN" in *'"agent_type"'*'"dissero:'*) _ALVO=1 ;; esac ;;
       *) _ALVO=1 ;;
     esac
   fi
-  # Ferramenta dentro do leitor de bloco: o Python confere que é só leitura. O tipo vem do harness antes de
+  # Ferramenta dentro do Leitor de Documentos: o Python confere que é só leitura. O tipo vem do harness antes de
   # tool_input (medido no Claude Code e no Cowork); escrita de mais de 8 KB dentro do leitor depende dessa ordem,
-  # e a própria definição do agente (agents/leitor-de-bloco.md) já não tem as ferramentas de escrita.
-  case "$_IN" in *leitor-de-bloco*) _ALVO=1 ;; esac
+  # e a própria definição do agente (agents/leitor-de-documentos.md) já não tem as ferramentas de escrita.
+  case "$_IN" in *leitor-de-documentos*) _ALVO=1 ;; esac
+  # Ferramenta dentro de qualquer agente do Dissero (3.6.0): o Python confere o cinto do tipo. O tipo vem do harness,
+  # antes de tool_input (medido no Cowork pela sonda360, 28/11); fora dos agentes do plugin, nada muda.
+  case "$_IN" in *'"agent_type":"dissero:'*|*'"agent_type": "dissero:'*|*'"agent_type":"Dissero:'*|*'"agent_type": "Dissero:'*) _ALVO=1 ;; esac
   # Base própria dos marcadores (DSR_CASO_BASE): o nome da pasta dela também é alvo. Sem ela, «.dissero» basta,
   # e a pasta de um caso chamada «Sigilo» não sobe o Python a cada leitura.
   if [ -n "$DSR_CASO_BASE" ]; then
@@ -50,7 +79,7 @@ if [ ! -e "$_f" ]; then
   fi
   if [ -z "$_ALVO" ]; then
     case "$_T" in
-      *hooks*|*settings*|*.dissero*|*disableallhooks*|*'claude plugin'*|*claude-plugin*|*installed_plugins*|*known_marketplaces*) ;;
+      *hooks*|*settings*|*.dissero*|*disableallhooks*|*especialistas.json*|*anonimizacao_documentos.json*|*'claude plugin'*|*claude-plugin*|*installed_plugins*|*known_marketplaces*) ;;
       *publicar.py*|*wrangler.jsonc*|*'/python"'*|*'/python3"'*|*'/python.exe"'*|*'\\python"'*|*'\\python3"'*|*'\\python.exe"'*) ;;
       *'plugins/cache/dissero '*|*'plugins/cache/dissero"'*|*'plugins/cache/dissero/ '*|*'.claude/plugins '*|*'.claude/plugins"'*|*'.claude/plugins/ '*|*'.claude '*|*'.claude"'*|*'.claude/ '*) ;;
       *'date -s'*|*'date --set'*|*'date '[0-9]*|*'time '[0-9]*|*set-date*|*timedatectl*|*w32tm*|*hwclock*|*faketime*|*setsystemtime*|*setlocaltime*) ;;
