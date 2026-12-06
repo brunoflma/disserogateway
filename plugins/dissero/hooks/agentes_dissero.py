@@ -18,11 +18,13 @@ TIPOS = {
     "dissero:redator-publico": "redator",
     "dissero:anonimizador": "anonimizador",
     "dissero:julgador": "julgador",
+    "dissero:verificador": "verificador",
 }
 
 
 def cinto_de(agent_type):
-    'O cinto do tipo («leitor», «redator», «julgador»), «desconhecido» para tipo do Dissero fora da lista,'
+    'O cinto do tipo («leitor», «redator», «julgador», «verificador»...), «desconhecido» para tipo do Dissero'
+
 
     if not isinstance(agent_type, str):
         return None

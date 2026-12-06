@@ -492,6 +492,23 @@
           "type": "object",
           "title": "Veto do advogado na folha de conferência: por, em, motivo. NÃO CONFERE tira o julgado da peça e o motivo fica gravado"
         },
+        "cadastro_completado": {
+          "type": "array",
+          "title": "Registro de cada campo do cadastro completado depois de criado o achado (situação de súmula ou tema, identificador): campo, antes, depois, por, em, fonte. Gravado por completar_cadastro.py; o campo completado fica fora do conteúdo conferido na tela, e por isso o recibo já emitido continua valendo",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["campo", "antes", "depois", "por", "em", "fonte"],
+            "properties": {
+              "campo": {"enum": ["citation.status", "citation.identifier", "situacao_tema"]},
+              "antes": {"$ref": "#/definitions/nullable_string"},
+              "depois": {"type": "string", "minLength": 1},
+              "por": {"type": "string", "minLength": 3},
+              "em": {"type": "string", "minLength": 10},
+              "fonte": {"type": "string", "minLength": 3}
+            }
+          }
+        },
         "procedencia_literal": {
           "type": "array",
           "title": "Procedência do teor transcrito: um registro por campo literal, com nível (verbatim|normalizado|ausente), origem, SHA-256 da extração e do próprio literal. Gravado por atestar_literal.py; sem procedência verbatim o achado não sustenta citação",

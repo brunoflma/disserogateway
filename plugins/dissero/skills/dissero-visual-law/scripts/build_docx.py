@@ -94,6 +94,10 @@ try:
     import situacao_julgados
 except Exception:
     situacao_julgados = None
+try:
+    import verificacao_citacoes
+except Exception:
+    verificacao_citacoes = None
 
 
 
@@ -103,7 +107,7 @@ EXIT_FALTA_ESCOLHA_OU_ETAPA = 9
 
 EXIT_MARCADOR_ANONIMIZACAO = 10
 TIPOS_MARCADOR_ANON = ("CPF", "CNPJ", "PIS", "CNJ", "OAB", "PESSOA", "LOCAL",
-                       "EMAIL", "TELEFONE", "CEP", "RG", "ENDERECO", "CONTA", "DATA_NASC")
+                       "EMAIL", "TELEFONE", "CEP", "RG", "ENDERECO", "CONTA", "DATA_NASC", "REGISTRO")
 MARCADOR_ANON_RX = re.compile(r"\[(?:" + "|".join(TIPOS_MARCADOR_ANON) + r")_\d+\]")
 
 
@@ -412,6 +416,30 @@ def _pendencia_da_situacao(dados, precedentes, out_docx):
     return None
 
 
+def _pendencia_da_verificacao(md_path, texto, ja=()):
+    '[(frase, detalhe)] da verificação independente das citações para a MINUTA, ou [].'
+
+
+
+
+
+
+
+
+    if verificacao_citacoes is None:
+        return []
+    md_dir = os.path.dirname(os.path.abspath(md_path))
+    achar = getattr(escolha_do_metodo, "_pasta_do_estado", None) if escolha_do_metodo is not None else None
+    pasta = (achar(md_dir) if achar else None) or md_dir
+    try:
+        pend = verificacao_citacoes.pendencia_para_minuta(pasta, texto)
+    except Exception:
+        pend = [verificacao_citacoes.FRASE_SEM_PLANO]
+
+
+    return [(p, None) for p in pend if not any(p in j for j in ja)]
+
+
 def build(md_path, out_docx, identidade=False, force=False, check_only=False,
           precedentes=None, jusmanizer_ativo=True, minuta_pendencias=False, escritorio=None):
     '`minuta_pendencias=True` é a MINUTA COM PENDÊNCIAS (docstring do módulo): o que é rito'
@@ -450,6 +478,9 @@ def build(md_path, out_docx, identidade=False, force=False, check_only=False,
         pendencias.extend((p, None) for p in _pend_escolha)
 
     if minuta_pendencias:
+
+
+        pendencias.extend(_pendencia_da_verificacao(md_path, src, [f for f, _d in pendencias]))
         src, _marcadores = realcar_marcadores(src)
         if _marcadores:
             pendencias.append((f"{len(_marcadores)} trecho(s) marcado(s) para conferência, "

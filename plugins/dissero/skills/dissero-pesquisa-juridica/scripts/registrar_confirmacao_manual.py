@@ -52,6 +52,13 @@
 
 
 
+
+
+
+
+
+
+
 from __future__ import annotations
 
 import argparse
@@ -60,12 +67,13 @@ import json
 import os
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import recibo_conferencia as rc
-from achado_contract import (FONTES_PADRAO, carregar_json, rebaixar_confirmacoes_sem_recibo,
-                             sha256_texto, texto, validar_documento)
+from achado_contract import (FONTES_PADRAO, cadastro_incompleto_para_confirmar, carregar_json,
+                             rebaixar_confirmacoes_sem_recibo, sha256_texto, texto,
+                             validar_documento, violacoes_por_achado)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -263,6 +271,10 @@ def _vetar(achado, ator, data, url, motivo, responsavel=None, recibo=None, tela=
         negada["responsavel"] = texto(responsavel)
     if recibo:
         negada["recibo"] = recibo
+    else:
+
+
+        negada["instante"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     achado["conferencia_negada"] = negada
 
 
@@ -548,6 +560,18 @@ def _data_br(iso):
     return f"{t[8:10]}/{t[5:7]}/{t[0:4]}" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t) else t
 
 
+def _veto_fora_da_tela(achado):
+    'Instante (datetime) do veto gravado sem recibo (lista ou folha), ou None. Veto antigo, só'
+
+    negada = achado.get("conferencia_negada")
+    if not isinstance(negada, dict) or isinstance(negada.get("recibo"), dict):
+        return None
+    quando = rc.instante(negada.get("instante"))
+    if quando is None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", texto(negada.get("em"))[:10]):
+        quando = rc.instante(texto(negada.get("em"))[:10] + "T00:00:00Z")
+    return quando
+
+
 def _decisao_da_tela(achado):
     '(conferencia, versao, instante) da última decisão pela tela já gravada no julgado'
 
@@ -603,18 +627,123 @@ PENDENCIA_ITEM = {
         "Falta: conferir este julgado de novo. Quem resolve: qualquer pessoa da banca confere; "
         "encerra o titular da banca ou quem abriu a conferência. Como: uma nova conferência no "
         "Minha banca, que o mostra como está agora; ao terminar, Encerrar e liberar."),
+
+
+
+    "BASE_NAO_PRIMARIA": (
+        "o recibo traz o julgado como conferido pela máquina, mas ela o conferiu num documento que não "
+        "prova o que ele cita (por exemplo, um acórdão conferido só na edição dos verbetes ou no "
+        "texto da lei); não há o que ratificar",
+        "Falta: conferir este julgado de novo, na fonte do próprio julgado. Quem resolve: qualquer "
+        "pessoa da banca confere; encerra o titular da banca ou quem abriu a conferência. Como: uma "
+        "nova conferência no Minha banca, que o mostra sem a marca da máquina; ao terminar, Encerrar "
+        "e liberar."),
+    "VETO_POSTERIOR": (
+        "o julgado foi vetado depois desta conferência (pela conversa ou pela folha); o veto mais "
+        "novo prevalece e o recibo mais velho não o desfaz",
+        "Falta: nada, se o veto está certo: o julgado segue fora da peça. Quem resolve: quem "
+        "vetou, se mudou de ideia. Como: uma nova conferência deste julgado no Minha banca."),
     "VERSAO_JA_APLICADA": (
         "esta versão da conferência já foi registrada, ou é anterior à registrada; vale só a "
         "mais nova",
         "Falta: nada; vale a versão mais nova da conferência. Quem resolve: ninguém. Como: para "
         "mudar a decisão, mude-a na conferência do Minha banca enquanto ela estiver aberta."),
+    "TIPO_DIVERGENTE": (
+        "o recibo traz o item com outra espécie (julgado, súmula, tema ou norma) que não a do "
+        "achado; a conferência foi aberta com a espécie errada",
+        "Falta: conferir este item de novo, com a espécie certa. Quem resolve: qualquer pessoa da "
+        "banca confere; encerra o titular da banca ou quem abriu a conferência. Como: uma nova "
+        "conferência no Minha banca, preparada pela lista gerada de novo; ao terminar, Encerrar e "
+        "liberar."),
 }
+
+
+
+
+
+
+TIPOS_DA_TELA = ("julgado", "sumula", "tema", "norma")
+
+
+def tipo_da_tela(achado):
+    natureza = texto((achado or {}).get("nature"))
+    return natureza if natureza in ("sumula", "tema", "norma") else "julgado"
+
+
+
+
+
+
+
+FALTA_AO_ADVOGADO = {
+    "citation.status": "a situação da súmula ou do tema (por exemplo, vigente, cancelada ou revisada)",
+    "citation.identifier": "o número da súmula ou do tema",
+    "situacao_tema": "a situação do tema (julgado, revisado, cancelado ou só afetado)",
+    "citation.case_number": "o número do processo",
+    "citation.rapporteur": "o relator",
+    "syllabus_literal": "o texto que vai para a peça",
+}
+FORA_DO_CONTEUDO = ("citation.status", "citation.identifier", "situacao_tema")
+COMPLETAR_CADASTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  "completar_cadastro.py")
+_OPCAO_DO_CAMPO = {"citation.status": "--status", "citation.identifier": "--identificador",
+                   "situacao_tema": "--situacao-tema"}
+
+
+def comando_completar(achado, faltam):
+    """O comando que completa o cadastro, ou "" se algo do que falta está no conteúdo conferido."""
+    if not faltam or not all(c in FORA_DO_CONTEUDO for c, _ in faltam):
+        return ""
+    opcoes = " ".join(f'{_OPCAO_DO_CAMPO[c]} "<valor>"' for c, _ in faltam)
+    return (f'python "{COMPLETAR_CADASTRO}" <achados.json> --id {texto(achado.get("id"))} '
+            f'{opcoes} --fonte "<endereço ou documento oficial>" --por "<nome de quem completou>"')
+
+
+def _pendencia_cadastro(achado, faltam, arquivo_recibo):
+    '(motivo, mensagem ao advogado, instrução ao assistente) do julgado conferido cujo cadastro'
+
+    ref = texto(achado.get("reference")) or texto(achado.get("id"))
+    o_que = "; ".join(FALTA_AO_ADVOGADO.get(c, n) for c, n in faltam)
+    so_fora = all(c in FORA_DO_CONTEUDO for c, _ in faltam)
+    motivo = (f"conferido na tela, mas o cadastro do julgado está incompleto para confirmá-lo "
+              f"(falta: {o_que}); os demais julgados foram registrados")
+    if so_fora:
+        mensagem = (f"{ref}: Falta: {o_que}, no cadastro do julgado. Quem resolve: quem pesquisa o "
+                    f"caso, com a fonte oficial à mão. Como: completado o cadastro, registro de "
+                    f"novo este mesmo resultado da conferência; não é preciso conferir de novo, "
+                    f"porque o que foi conferido na tela não muda.")
+        assistente = (
+            f"{texto(achado.get('id'))}: complete o cadastro pelo comando abaixo, com a fonte "
+            f"oficial que mostra o valor e o nome de quem completou (nunca edite o arquivo à mão "
+            f"nem presuma o valor), e registre de novo o MESMO recibo com `--recibo "
+            f"{arquivo_recibo}`: os julgados já registrados aparecem como já registrados, e este "
+            f"passa. Comando: {comando_completar(achado, faltam)}")
+    else:
+        mensagem = (f"{ref}: Falta: {o_que}, no cadastro do julgado. Quem resolve: quem pesquisa o "
+                    f"caso. Como: completar o cadastro a partir da fonte oficial e conferir este "
+                    f"julgado de novo no Minha banca, porque o que a tela mostra vai mudar.")
+        assistente = (f"{texto(achado.get('id'))}: o que falta está no conteúdo conferido na "
+                      f"tela; complete pela fonte oficial e abra nova conferência só deste julgado.")
+    return motivo, mensagem, assistente
+
+
+def _restaurar(achado, original):
+    """Devolve o julgado ao estado de antes do registro, no mesmo objeto (o documento o referencia)."""
+    import copy as _copy
+    achado.clear()
+    achado.update(_copy.deepcopy(original))
 
 
 def _da_maquina(achado):
     """O julgado tem a verificação automática gravada (a máquina confirmou o teor na fonte)."""
     v = achado.get("verification") or {}
     return v.get("method") == "automatic" and v.get("result") == "confirmed"
+
+
+def _base_primaria(achado):
+    """A máquina conferiu num documento que prova a natureza citada (a regra da tela, F96)."""
+    import folha_atestacao
+    return folha_atestacao.base_primaria(achado)
 
 
 def _ratificar(achado, autor, selo, marca):
@@ -707,22 +836,33 @@ def _modo_recibo(dados, args):
 
 
 
-    pendencias, plano, outros_tipos, deixados = [], [], [], []
+    pendencias, plano, outros_tipos, deixados, ja_registrados = [], [], [], [], []
+    instrucoes = []
 
-    def pendente(ident, codigo):
-        motivo, mensagem = PENDENCIA_ITEM[codigo]
+    def pendente(ident, codigo, motivo=None, mensagem=None, assistente=None):
+        if motivo is None:
+            motivo, mensagem = PENDENCIA_ITEM[codigo]
         pendencias.append({"id": ident, "codigo": codigo, "motivo": motivo,
                            "mensagem_ao_advogado": mensagem})
+        if assistente:
+            instrucoes.append(assistente)
 
 
     for item in rc.entradas_do_recibo(recibo):
         ident = texto(item["id"])
-        if texto(item.get("tipo")) not in ("", "julgado"):
+        tipo_item = texto(item.get("tipo")) or "julgado"
+        if tipo_item not in TIPOS_DA_TELA:
             outros_tipos.append(ident)
             continue
         achado = por_id.get(ident)
         if achado is None:
             pendente(ident, "ITEM_DESCONHECIDO")
+            continue
+
+
+        if (tipo_item != "julgado" and tipo_item != tipo_da_tela(achado)
+                and item["resultado"] == "confere"):
+            pendente(ident, "TIPO_DIVERGENTE")
             continue
         tipo_ancora, conteudo, sha, alvo = conteudo_da_tela(achado)
         if sha != texto(item["sha256"]):
@@ -732,9 +872,20 @@ def _modo_recibo(dados, args):
 
 
 
+
+
+        veto = _veto_fora_da_tela(achado)
+        if item["resultado"] != "nao_confere" and veto and (instante is None or veto >= instante):
+            pendente(ident, "VETO_POSTERIOR")
+            continue
         anterior, versao_anterior, quando = _decisao_da_tela(achado)
         if anterior == conferencia:
-            if versao <= versao_anterior:
+            if versao == versao_anterior:
+
+
+                ja_registrados.append(ident)
+                continue
+            if versao < versao_anterior:
                 pendente(ident, "VERSAO_JA_APLICADA")
                 continue
         elif quando and (instante is None or quando >= instante):
@@ -748,24 +899,41 @@ def _modo_recibo(dados, args):
             if item["origem"] == "maquina" and not _da_maquina(achado):
                 pendente(ident, "ORIGEM_DIVERGENTE")
                 continue
+            if item["origem"] == "maquina" and not _base_primaria(achado):
+                pendente(ident, "BASE_NAO_PRIMARIA")
+                continue
             if not conteudo["texto"]:
                 pendente(ident, "SEM_EMENTA")
                 continue
             if tipo_ancora == "nenhuma":
                 pendente(ident, "SEM_ENDERECO_NEM_DOCUMENTO")
                 continue
+            faltam = cadastro_incompleto_para_confirmar(achado)
+            if faltam:
+                pendente(ident, "CADASTRO_INCOMPLETO",
+                         *_pendencia_cadastro(achado, faltam, args.recibo))
+                continue
         plano.append((item, achado, tipo_ancora, alvo))
     if not plano:
+        if ja_registrados and not pendencias:
+            return recusa("VERSAO_JA_APLICADA", "nada foi registrado: esta versão da conferência "
+                                                "já está registrada; nada muda",
+                          ja_registrados=ja_registrados)
         if not pendencias:
             return recusa("RECIBO_VAZIO", "nada foi registrado: o recibo não traz decisão a "
                                           "registrar (os julgados ficaram pendentes na tela)",
                           deixados_pendentes=deixados)
         return recusa(pendencias[0]["codigo"], "nada foi registrado: " + "; ".join(
             f"{p['id']}: {p['motivo']}" for p in pendencias),
-            pendencias=pendencias,
+            pendencias=pendencias, **({"ja_registrados": ja_registrados} if ja_registrados else {}),
+            **({"para_o_assistente": " ".join(instrucoes)} if instrucoes else {}),
             mensagem_ao_advogado=" ".join(dict.fromkeys(p["mensagem_ao_advogado"]
                                                         for p in pendencias)))
 
+    import copy as _copy
+
+
+    originais = {texto(item["id"]): _copy.deepcopy(achado) for item, achado, _, _ in plano}
     confirmados, recusados, reabertos, ratificados = [], [], [], []
     for item, achado, tipo_ancora, alvo in plano:
         ident = texto(item["id"])
@@ -813,13 +981,65 @@ def _modo_recibo(dados, args):
                 {"documento_conferido_por_maquina": True, "tela": marca},
                 responsavel=responsavel, recibo=selo)
         if not ok:
-            return recusa("ATESTACAO_RECUSADA", f"nada foi registrado: {ident}: {erro}")
+
+
+            _restaurar(achado, originais[ident])
+            pendente(ident, "ATESTACAO_RECUSADA",
+                     f"a confirmação deste julgado não pôde ser gravada ({erro}); os demais "
+                     f"julgados foram registrados",
+                     f"{texto(achado.get('reference')) or ident}: Falta: resolver o que impediu "
+                     f"a confirmação ({erro}). Quem resolve: quem pesquisa o caso. Como: corrigido o "
+                     f"cadastro, uma nova conferência deste julgado no Minha banca.")
+            continue
 
 
         achado.pop("conferencia_negada", None)
         confirmados.append(ident)
 
+    def nada_aplicado():
+        return recusa(pendencias[0]["codigo"], "nada foi registrado: " + "; ".join(
+            f"{p['id']}: {p['motivo']}" for p in pendencias),
+            pendencias=pendencias, **({"para_o_assistente": " ".join(instrucoes)} if instrucoes else {}),
+            mensagem_ao_advogado=" ".join(dict.fromkeys(
+                p["mensagem_ao_advogado"] for p in pendencias)))
+
+    if not (confirmados or recusados or reabertos):
+        return nada_aplicado()
     erros = validar_documento(dados, fontes_path=args.fontes)
+    if erros:
+
+
+
+        tocados = set(confirmados) | set(recusados) | set(reabertos)
+
+
+        aplicados = {id(por_id[i]) for i in tocados}
+        indices = [i for i, a in enumerate(dados.get("achados") or []) if id(a) in aplicados]
+        por_indice = violacoes_por_achado(dados, indices, fontes_path=args.fontes)["achados"]
+        for i, motivos in sorted(por_indice.items()):
+            achado = dados["achados"][i]
+            ident = texto(achado.get("id"))
+            _restaurar(achado, originais[ident])
+            for lista in (confirmados, recusados, reabertos, ratificados):
+                if ident in lista:
+                    lista.remove(ident)
+            ref = texto(achado.get("reference")) or ident
+            pendente(ident, "CONTRATO_DO_ITEM",
+                     "a decisão da tela foi lida, mas gravá-la deixaria o registro deste julgado "
+                     "fora do contrato (" + "; ".join(motivos) + "); os demais julgados foram "
+                     "registrados",
+                     f"{ref}: Falta: corrigir o cadastro deste julgado, que impediu gravar a "
+                     f"decisão da tela. Quem resolve: quem pesquisa o caso. Como: corrigido o "
+                     f"cadastro pela fonte oficial, registro de novo este mesmo resultado da "
+                     f"conferência; se o que mudou aparece na tela, uma nova conferência deste "
+                     f"julgado.",
+                     f"{ident}: violações do contrato ao gravar a decisão: "
+                     + "; ".join(motivos) + ". Corrija pelo comando próprio (nunca à mão) e "
+                     f"registre de novo o mesmo recibo.")
+        if por_indice:
+            erros = validar_documento(dados, fontes_path=args.fontes)
+            if not (confirmados or recusados or reabertos):
+                return nada_aplicado()
     desselecionados = []
     if erros:
 
@@ -843,11 +1063,16 @@ def _modo_recibo(dados, args):
                         + (f"; {len(reabertos)} voltaram a pendente" if reabertos else ""))}
     if deixados:
         saida["deixados_pendentes"] = deixados
+    if ja_registrados:
+        saida["ja_registrados"] = ja_registrados
+        saida["resumo"] += f"; {len(ja_registrados)} já estavam registrados por este recibo"
     if pendencias:
         saida["pendencias"] = pendencias
         saida["mensagem_ao_advogado"] = " ".join(dict.fromkeys(p["mensagem_ao_advogado"]
                                                               for p in pendencias))
         saida["resumo"] += f"; {len(pendencias)} julgado(s) continuam pendentes"
+    if instrucoes:
+        saida["para_o_assistente"] = " ".join(instrucoes)
     if desselecionados:
         bloco = _pendencia_estrategia(desselecionados, confirmados, args.saida)
         saida["estrategia_pendente"] = bloco
@@ -856,7 +1081,8 @@ def _modo_recibo(dados, args):
              "mensagem_ao_advogado": bloco["mensagem_ao_advogado"]} for ident in desselecionados]
         saida["mensagem_ao_advogado"] = " ".join(
             m for m in (saida.get("mensagem_ao_advogado"), bloco["mensagem_ao_advogado"]) if m)
-        saida["para_o_assistente"] = bloco["para_o_assistente"]
+        saida["para_o_assistente"] = " ".join(
+            m for m in (saida.get("para_o_assistente"), bloco["para_o_assistente"]) if m)
         saida["resumo"] += (f"; {len(desselecionados)} julgado(s) fora da peça até concluir a "
                             f"estratégia de precedentes")
     if outros_tipos:

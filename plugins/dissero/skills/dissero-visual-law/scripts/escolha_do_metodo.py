@@ -42,6 +42,16 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
 import argparse
 import datetime
 import hashlib
@@ -92,6 +102,192 @@ ETAPAS_ANTES_DA_REDACAO = (("briefing", "o levantamento do caso"), ("prazo", "o 
 ETAPAS_DEPOIS = (("verificacao", "verificação das citações"), ("visual_law", "formatação"),
                  ("lint", "conferência final"), ("conselho", "revisão do Conselho"))
 PECA_STATE = "PECA_STATE.json"
+
+
+ACEITE = "ACEITE_DAS_PENDENCIAS.json"
+SCHEMA_ACEITE = "dsr.aceite_pendencias.v1"
+MARCA_PENDENCIAS = "Pelo método completo, a peça ainda depende de você"
+TRECHOS_PENDENCIAS = (MARCA_PENDENCIAS, "Gero agora a minuta", "eu sigo o método")
+
+
+def pergunta_pendencias(gaps):
+    'O texto fixo da pergunta, com a lista do que falta, em português de advogado. A lista entra'
+
+    linhas = "\n".join(f"- {g}" for g in gaps)
+    return (f"{MARCA_PENDENCIAS} nestes pontos:\n{linhas}\n"
+            "1. Gero agora a minuta com essas pendências marcadas, para a sua revisão.\n"
+            "2. Espero: você resolve esses pontos (confere os julgados, completa os dados ou indica outra fonte) "
+            "e eu sigo o método.\n"
+            "Responda 1 ou 2.")
+
+
+
+
+
+
+
+_NUM = re.compile(r'(?:(?:a|o|opcao|alternativa|resposta)\s+)?([12])(?=\s*(?:[.,;:!)\-]|$))')
+_ORD = re.compile(r'(?:a\s+)?(primeira|segunda)(?:\s+opcao)?(?=\s*(?:[.,;:!]|$))')
+_GERAR = re.compile(r'(?:(?:pode|quero|prefiro|entao)\s+)?(?:gero|gera|gere|gerar|manda|mande|entrega|entregue|faz|faca|'
+                    r'segue|seguir|siga)(?:\s+agora)?(\s+(?:(?:a|essa|esta|com a)\s+)?minuta|'
+                    r'\s+com\s+(?:as\s+|essas\s+)?pendencias)?(?!\w)')
+_ESPERAR = re.compile(r'(?:(?:prefiro|pode|vou|melhor)\s+)?(?:espero|espera|espere|esperar|aguardo|aguarda|aguarde|'
+                      r'aguardar)(?!\w)|vou (?:completar|conferir|mandar|enviar|indicar|resolver)(?!\w)')
+_NEGA = re.compile(r'(?<!\w)(?:nao|nunca|jamais|nem)(?!\w)|so depois|'
+                   r'(?<!\w)antes(?!\w)|primeiro (?:quero|vou|eu)|quero (?:ver|olhar|conferir|revisar)|'
+                   r'(?<!\w)(?:esper|aguard)')
+_ABRE_NEGANDO = re.compile(r'(?:nao|nunca|jamais|ainda nao|pera|calma)(?!\w)')
+
+
+def aceite_da_resposta(texto):
+    """"gerar", "esperar" ou None: a opção com que a resposta à pergunta das pendências abre."""
+    n = re.sub(r'^[\W_]+', '', _norm(texto))
+    if re.match(r'[^.!?\n]*\?', n):
+        return None
+    n = re.sub(r'^(?:ok|sim|certo|entao|bom|beleza)[\s,.!:-]+', '', n)
+    m = _NUM.match(n) or _ORD.match(n)
+    if m:
+        if m.group(1) in ("1", "primeira"):
+            return None if _NEGA.search(n[m.end():]) else "gerar"
+        return None if re.search(r'(?<!\w)(?:nao|nunca|jamais)(?!\w)', n[m.end():]) else "esperar"
+    if _ESPERAR.match(n):
+        return None if re.search(r'(?<!\w)(?:nao|nunca|jamais)(?!\w)', n) else "esperar"
+    m = _GERAR.match(n)
+    if m:
+        resto = n[m.end():]
+        if not m.group(1) and resto.strip() and not re.match(r'\s*(?:[.,;:!]|agora(?!\w))', resto):
+            return None
+        if _NEGA.search(resto):
+            return None
+        return "gerar"
+    return None
+
+
+def _desdiz(texto):
+    """A mensagem volta atrás (espera, nega, escolhe a 2)? Para a fala que vem DEPOIS da resposta."""
+    n = re.sub(r'^[\W_]+', '', _norm(texto))
+    return aceite_da_resposta(texto) == "esperar" or bool(_ABRE_NEGANDO.match(n)) or bool(
+        re.search(r'(?<!\w)(?:nao gere|nao gera|ainda nao|prefiro a (?:2|segunda))', n))
+
+
+def _sha_lista(gaps):
+    return hashlib.sha256(json.dumps(list(gaps), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+_RX_CHAMADA_ACEITE = re.compile(r'(?<![A-Za-z0-9_])(?:python[0-9.]*|py)(?:\.exe)?["\']?\s+(?:-[A-Za-z]\s+)*'
+                                r'["\']?[^"\';&|]*?escolha_do_metodo\.py["\']?\s+aceitar-pendencias\b[^;&|]*--palavras',
+                                re.I)
+_SO_LE = re.compile(r'\s*(?:grep|rg|sed|cat|head|tail|less|more|type|select-string|get-content|findstr)\b', re.I)
+
+
+def _ancora_aceite(entrada):
+    'A chamada que GRAVA o aceite (python ... escolha_do_metodo.py aceitar-pendencias ... --palavras),'
+
+    cmd = entrada.get("command") if isinstance(entrada, dict) else None
+    return (isinstance(cmd, str) and "--help" not in cmd and not _SO_LE.match(cmd)
+            and bool(_RX_CHAMADA_ACEITE.search(cmd)))
+
+
+def conferir_aceite(palavras, gaps=(), env=None, livro=None):
+    'Como `conferir_palavras`, para a resposta à pergunta das pendências. Levanta Recusa.'
+
+
+
+    dito = aceite_da_resposta(palavras)
+    if dito is None:
+        raise Recusa("as palavras não abrem por uma das duas opções da pergunta das pendências («1», «gere a "
+                     "minuta», «2», «espero»); grave a resposta dele como ele a escreveu")
+    if dito != "gerar":
+        raise Recusa("a resposta dele é esperar: não há minuta a gerar. Siga o método com ele (a conferência dos "
+                     "julgados na tela, os dados que faltam) e gere de novo depois")
+    if falas_do_advogado is None:
+        return _nao_conferida("o leitor das mensagens do advogado não está nesta cópia do plugin")
+    falas, fonte, motivo = falas_do_advogado.falas_da_sessao(env, TRECHOS_PENDENCIAS + tuple(gaps), _ancora_aceite,
+                                                             livro, corte=_ancora_aceite)
+    if falas is None:
+        return _nao_conferida(motivo or "sem registro legível da conversa")
+    if fonte == "livro_de_falas":
+
+
+
+
+        ultima = falas[-1] if falas else ""
+        if aceite_da_resposta(ultima) != "gerar" or _norm(palavras).strip(" .,;!") not in _norm(ultima):
+            raise Recusa("no Cowork remoto vale a resposta DIGITADA: a última mensagem do advogado não é a opção 1 "
+                         "com estas palavras. Faça a pergunta das pendências e peça que ele responda digitando 1 ou 2")
+        return _nao_conferida("no Cowork remoto o registro guarda as mensagens dele, mas não a pergunta", fonte)
+    resp, porque = falas_do_advogado.resposta_a_pergunta(falas, lambda f: aceite_da_resposta(f) is not None)
+    if resp is None:
+        raise Recusa(f"{porque}. Faça a pergunta das pendências com o texto fixo e a lista da parada de AGORA "
+                     "(a lista mudou desde a última pergunta? pergunte de novo) e grave a resposta dele")
+    if aceite_da_resposta(resp) != "gerar":
+        raise Recusa("a resposta do advogado à pergunta das pendências é esperar, não gerar a minuta")
+    idx = next((i for i, f in enumerate(falas) if f is resp), len(falas))
+    depois = list(falas)[idx + 1:]
+    for f in depois:
+        if getattr(f, "marca_n", None) == falas.marcas and _desdiz(f):
+            raise Recusa("depois do «1», o advogado voltou atrás («" + " ".join(str(f).split())[:120] + "»): "
+                         "vale a última palavra dele. Não grave; pergunte de novo se for o caso")
+    if _norm(palavras).strip(" .,;!") not in _norm(resp):
+        raise Recusa("as palavras gravadas não saem da resposta dele à pergunta; grave a resposta como ele a escreveu")
+    return {"estado": "conferida", "fonte": fonte, "motivo": None, "resposta": " ".join(resp.split())[:300]}
+
+
+def _nota_aceite(ac):
+    c = ac.get("conferencia") if isinstance(ac.get("conferencia"), dict) else {}
+    if c.get("estado") == "conferida":
+        return "resposta conferida nas mensagens dele"
+    return "resposta não conferida nas mensagens dele: falta confirmar a resposta do advogado nesta conversa"
+
+
+def _sha_texto(texto):
+    'A impressão do texto da peça, normalizada (linhas aparadas, espaços e linhas vazias'
+
+
+    t = re.sub(r"(?<!\d)(\d{2})-(\d{2})-(\d{4})(?!\d)", r"\1/\2/\3", str(texto or ""))
+    linhas = [" ".join(l.split()) for l in t.splitlines()]
+    return hashlib.sha256("\n".join(l for l in linhas if l).encode("utf-8")).hexdigest()
+
+
+def _sha_redacao(pasta):
+    st = _estado_da_peca(pasta)
+    if st is None or etapa_tentada is None:
+        return None
+    return etapa_tentada.sha_da_redacao(st)
+
+
+def texto_do_document_xml(xml):
+    'O texto do corpo de um .docx, parágrafo por linha: o mesmo para o transformador e para o'
+
+    import html
+    return "\n".join(html.unescape("".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", p)))
+                     for p in re.findall(r"<w:p[ >].*?</w:p>", xml or "", re.S))
+
+
+def texto_da_peca(caminho):
+    """O texto da peça: .md/.txt como UTF-8; .docx pelo corpo. Levanta OSError ou ValueError."""
+    if str(caminho).lower().endswith(".docx"):
+        import zipfile
+        try:
+            with zipfile.ZipFile(caminho) as z:
+                return texto_do_document_xml(z.read("word/document.xml").decode("utf-8"))
+        except (zipfile.BadZipFile, KeyError) as e:
+            raise ValueError(f"o .docx não se lê ({type(e).__name__})")
+    with open(caminho, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def ler_aceite(pasta):
+    """O aceite gravado pelo script, ou None (ausente, ilegível ou alterado à mão)."""
+    try:
+        with open(os.path.join(pasta or ".", ACEITE), encoding="utf-8") as fh:
+            reg = json.load(fh)
+    except Exception:
+        return None
+    if (not isinstance(reg, dict) or reg.get("schema_version") != SCHEMA_ACEITE
+            or reg.get("gerado_por") != "escolha_do_metodo.py" or reg.get("selo") != _selo(reg)):
+        return None
+    return reg
 
 
 def _selo(reg):
@@ -358,9 +554,11 @@ def _parada_etapa_depois(fase, nome):
     return ("PARADA: o advogado escolheu o MÉTODO COMPLETO, e a minuta com pendências ainda não sai.\n"
             f"  Falta: {nome}, que não foi feita nem tentada.\n"
             "  O que fazer AGORA: faça essa etapa pelo método (a skill de petição diz como) e registre-a no "
-            "registro da peça; se ela falhar, o registro guarda a falha e a minuta sai com a pendência.\n"
+            "registro da peça; se ela falhar, o registro guarda a falha, que entra na lista de pendências.\n"
             "  Se a etapa não puder nem rodar (o programa dela sai com erro antes de registrar, a sessão não tem "
-            "como abrir os revisores do Conselho, o tempo da sessão acabou), registre a tentativa: "
+            "como abrir os revisores do Conselho ou o verificador das citações, o tempo da sessão acabou), "
+            "registre a tentativa (restando "
+            "pendência, o gerador então faz a pergunta das pendências ao advogado): "
             f"`etapa_tentada.py registrar --pasta \"<pasta da peça>\" --etapa {fase} --motivo "
             "script_falhou|sem_subagente|tempo_esgotado [--codigo-saida <n>] --detalhe \"<o que aconteceu>\"`.\n"
             "  A minuta rápida no meio do caminho só por palavra dele: se ele pedir, grave a nova escolha "
@@ -389,8 +587,177 @@ def _parada_etapa(nome):
             "(`escolha_do_metodo.py registrar --modo rapida --palavras \"<o que ele escreveu>\"`) e gere de novo.")
 
 
+def _parada_pendencias(gaps):
+    return ("PARADA: o advogado escolheu o MÉTODO COMPLETO, e a peça ainda depende dele. A minuta com "
+            "pendências não sai sem a resposta dele.\n"
+            "  O que fazer AGORA: faça ao advogado a pergunta abaixo, com estas palavras, e espere a resposta.\n"
+            "  Não decida por ele: quem escolhe entre a minuta agora e resolver estes pontos é ele. Pela caixa de "
+            "perguntas, use o enunciado e a lista inteiros; no Cowork remoto, peça que ele responda digitando.\n\n"
+            + "\n".join("    " + linha for linha in pergunta_pendencias(gaps).split("\n")) + "\n\n"
+            "  Resposta 1: grave-a com `escolha_do_metodo.py aceitar-pendencias --pasta \"<pasta da peça>\" --peca "
+            "\"<o mesmo arquivo que o gerador recebeu: o .md, ou o .docx no transformador>\" --palavras \"<o que ele "
+            "escreveu>\"` e gere a minuta de novo.\n"
+            "  Resposta 2: não grave nada; peça a ele o que falta (a conferência dos julgados na tela «Minha "
+            "banca», os dados, a fonte que ele indicar), refaça a etapa travada e siga o método. Se a lista diz que "
+            "esta sessão não abre os revisores do Conselho, diga que a revisão do Conselho se faz no Cowork no "
+            "Desktop ou no Claude Code.")
+
+
+def _pasta_do_estado(pasta):
+    'A pasta do PECA_STATE (a da peça ou até duas acima), ou None. A mesma busca de'
+
+    d = os.path.abspath(pasta or ".")
+    for _ in range(3):
+        if os.path.isfile(os.path.join(d, PECA_STATE)):
+            return d
+        nd = os.path.dirname(d)
+        if nd == d:
+            break
+        d = nd
+    return None
+
+
+def _artefato_da_redacao(st):
+    f = ((st or {}).get("fases") or {}).get("redacao") if isinstance((st or {}).get("fases"), dict) else None
+    return str((f or {}).get("artefato") or "").strip() if isinstance(f, dict) else ""
+
+
+def _texto_da_redacao(pasta_estado, st):
+    'O texto da redação registrada no PECA_STATE (um arquivo, ou os capítulos separados por «;»),'
+
+
+
+    art = _artefato_da_redacao(st)
+    partes = [a.strip() for a in art.split(";") if a.strip()]
+    if not partes:
+        return None
+    try:
+        import verificacao_citacoes
+    except Exception:
+        verificacao_citacoes = None
+    if verificacao_citacoes is not None and hasattr(verificacao_citacoes, "ler_redacao"):
+        return verificacao_citacoes.ler_redacao(art, pasta_estado)
+    textos = []
+    for a in partes:
+        cam = os.path.expanduser(a)
+        if not os.path.isabs(cam):
+            cam = os.path.join(pasta_estado, cam)
+        if not os.path.isfile(cam):
+            return None
+        try:
+            textos.append(texto_da_peca(cam))
+        except (OSError, ValueError, UnicodeDecodeError):
+            return None
+    return "\n\n".join(textos)
+
+
+def pendencias_da_verificacao(pasta, st=None):
+    'As pendências da verificação independente das citações (`verificacao_citacoes.py`) da peça'
+
+
+    try:
+        import verificacao_citacoes
+    except Exception:
+        return []
+    d = _pasta_do_estado(pasta)
+    if d is None:
+        return []
+    st = st if st is not None else _estado_da_peca(d)
+    texto = _texto_da_redacao(d, st)
+    if texto is None:
+        partes = [a.strip() for a in _artefato_da_redacao(st).split(";") if a.strip()]
+        if partes and all(os.path.isfile(a if os.path.isabs(a) else os.path.join(d, os.path.expanduser(a)))
+                          for a in partes):
+
+
+            return [getattr(verificacao_citacoes, "FRASE_TEXTO_ILEGIVEL", verificacao_citacoes.FRASE_SEM_PLANO)]
+
+
+        return []
+    try:
+        return list(verificacao_citacoes.pendencia_para_minuta(d, texto))
+    except Exception:
+        return [verificacao_citacoes.FRASE_SEM_PLANO]
+
+
+def _frase_bloqueada(st, fase, nome, pasta=None):
+    """A pendência da etapa que travou, dizendo o que o advogado resolve, sem nome técnico."""
+    if fase == "verificacao":
+        partes = []
+        n = len(st.get("pendencias_jurisprudencia") or [])
+        if n:
+            partes.append(f"{n} julgado(s) ainda sem confirmação em fonte oficial ou sem a sua conferência "
+                          f"na tela")
+
+        if pasta is not None:
+            partes += pendencias_da_verificacao(pasta, st)
+        if partes:
+            return f"{nome}: " + "; ".join(partes)
+    if fase == "lint":
+        ev = ((st.get("fases") or {}).get("lint") or {}).get("evidencia") or {}
+        if st.get("modo_execucao") == "chat":
+            return f"{nome}: fica pendente nesta superfície, que não aprova a conferência final"
+        if ev.get("exit_code") == 3:
+            return f"{nome}: a peça tem dados a completar ou trechos marcados a conferir"
+    return f"{nome}: tentada e não concluída (o motivo está no registro de andamento da peça)"
+
+
+def _pendencias_do_completo(texto, pasta, reg):
+    """(pendências, lacunas que só o advogado resolve, parada ou None) do modo completo."""
+    st = _estado_da_peca(pasta)
+    if st is None:
+        return [], [], _parada_etapa("começar o método pela skill de petição (o registro das etapas da peça "
+                                     "ainda não existe)")
+    for fase, nome in ETAPAS_ANTES_DA_REDACAO:
+        if not _feita(st, fase):
+            return [], [], _parada_etapa(nome)
+    _reg_p, pend_p, parada_p = pesquisa_tentada.exigir(texto, pasta, completo=True)
+    if parada_p:
+        return [], [], parada_p
+    pend = [f"método completo, por escolha do advogado ({_nota_conferencia(reg)}): a minuta sai antes do fim das etapas"]
+
+
+
+
+
+
+
+
+
+    faltam = []
+    if etapa_tentada is not None and not _feita(st, "redacao"):
+        return [], [], _parada_etapa("a redação registrada no registro de andamento da peça (as etapas depois "
+                                     "dela só se registram com ela concluída)")
+    travou_em = None
+    for fase, nome in ETAPAS_DEPOIS:
+        if _feita(st, fase):
+            continue
+        if etapa_tentada is None:
+            faltam.append(nome)
+            continue
+        if travou_em:
+            pend.append(f"{nome} não feita: depende da {travou_em}, que não foi concluída")
+            continue
+        if _status(st, fase) == "bloqueada":
+            pend.append(_frase_bloqueada(st, fase, nome, pasta))
+            travou_em = nome
+            continue
+        t = _tentativa(pasta, fase, st)
+        if t is None:
+            return [], [], _parada_etapa_depois(fase, nome)
+        pend.append(etapa_tentada.frase(fase, t))
+        travou_em = nome
+    if not _feita(st, "adversarial") and isinstance(st.get("fases"), dict) and "adversarial" in st["fases"]:
+        pend.append("teste da tese não concluído")
+    if faltam:
+        pend.append("etapas do método ainda não concluídas: " + ", ".join(faltam))
+    pend += pend_p
+    return pend, pend[1:], None
+
+
 def exigir_para_minuta(texto, pasta):
     'Para o gerador da minuta com pendências: (pendências a listar, texto da parada ou None).'
+
 
 
 
@@ -409,51 +776,17 @@ def exigir_para_minuta(texto, pasta):
                 f"{O_QUE_FICOU_SEM_FAZER}. "
                 f"Para o método completo sobre esta mesma peça, peça «agora faça o método completo»"]
         return pend + ([citadas] if citadas else []), None
-    st = _estado_da_peca(pasta)
-    if st is None:
-        return [], _parada_etapa("começar o método pela skill de petição (o registro das etapas da peça ainda não existe)")
-    for fase, nome in ETAPAS_ANTES_DA_REDACAO:
-        if not _feita(st, fase):
-            return [], _parada_etapa(nome)
-    _reg_p, pend_p, parada_p = pesquisa_tentada.exigir(texto, pasta)
-    if parada_p:
-        return [], parada_p
-    pend = [f"método completo, por escolha do advogado ({_nota_conferencia(reg)}): a minuta sai antes do fim das etapas"]
-
-
-
-
-
-
-
-    faltam = []
-    if etapa_tentada is not None and not _feita(st, "redacao"):
-        return [], _parada_etapa("a redação registrada no registro de andamento da peça (as etapas depois dela "
-                                 "só se registram com ela concluída)")
-    travou_em = None
-    for fase, nome in ETAPAS_DEPOIS:
-        if _feita(st, fase):
-            continue
-        if etapa_tentada is None:
-            faltam.append(nome)
-            continue
-        if travou_em:
-            pend.append(f"{nome} não feita: depende da {travou_em}, que não foi concluída")
-            continue
-        if _status(st, fase) == "bloqueada":
-            pend.append(f"{nome}: tentada e não concluída (o motivo está no registro de andamento da peça)")
-            travou_em = nome
-            continue
-        t = _tentativa(pasta, fase, st)
-        if t is None:
-            return [], _parada_etapa_depois(fase, nome)
-        pend.append(etapa_tentada.frase(fase, t))
-        travou_em = nome
-    if not _feita(st, "adversarial") and isinstance(st.get("fases"), dict) and "adversarial" in st["fases"]:
-        pend.append("teste da tese não concluído")
-    if faltam:
-        pend.append("etapas do método ainda não concluídas: " + ", ".join(faltam))
-    return pend + pend_p, None
+    pend, gaps, parada = _pendencias_do_completo(texto, pasta, reg)
+    if parada:
+        return [], parada
+    if gaps:
+        ac = ler_aceite(pasta)
+        if (ac is None or ac.get("pendencias_sha") != _sha_lista(gaps) or ac.get("escolha_selo") != reg.get("selo")
+                or ac.get("redacao_sha") != _sha_redacao(pasta) or ac.get("texto_sha") != _sha_texto(texto)):
+            return [], _parada_pendencias(gaps)
+        pend[0] = (f"método completo, por escolha do advogado ({_nota_conferencia(reg)}); a minuta com estas "
+                   f"pendências, a pedido dele («{ac['palavras'][:160]}»; {_nota_aceite(ac)})")
+    return pend, None
 
 
 def situacao(pasta):
@@ -472,7 +805,10 @@ def situacao(pasta):
     else:
         faltam.append("a redação, depois do roteiro aprovado")
     pt = pesquisa_tentada.ler(pasta)[0] if pesquisa_tentada is not None else None
-    (valem if pt else faltam).append("a pesquisa de jurisprudência" + ("" if pt else ", tentada e registrada"))
+    if pt and (reg or {}).get("modo") == "completo" and not pesquisa_tentada.passou_pela_casa(pt):
+        faltam.append("a pesquisa de jurisprudência pela casa (Zetema), ou a declaração de que ela não rodou")
+    else:
+        (valem if pt else faltam).append("a pesquisa de jurisprudência" + ("" if pt else ", tentada e registrada"))
     for fase, nome in ETAPAS_DEPOIS:
         if st and _feita(st, fase):
             valem.append(nome)
@@ -484,6 +820,53 @@ def situacao(pasta):
             faltam.append(nome)
     return {"modo": (reg or {}).get("modo"), "retomada": retomada, "valem": valem, "faltam": faltam,
             "proxima": faltam[0] if faltam else None}
+
+
+def _cmd_aceitar(a):
+    def sai(ok, codigo, mensagem, rc, **extra):
+        print(json.dumps(dict({"ok": ok, "codigo": codigo, "mensagem": mensagem}, **extra), ensure_ascii=False))
+        return rc
+    try:
+        texto = texto_da_peca(a.peca)
+    except (OSError, ValueError):
+        return sai(False, "contrato_invalido", "a peça não foi lida (passe o .md da redação, ou o .docx que o "
+                   "transformador recebeu)", 2)
+    reg, problema = ler(a.pasta)
+    if reg is None or reg["modo"] != "completo":
+        return sai(False, "fora_do_completo", problema or "o aceite das pendências é do método completo; na "
+                   "minuta rápida a minuta já sai com elas", 1)
+    if pesquisa_tentada is None or not pesquisa_tentada.tem_tese_juridica(texto)[0]:
+        return sai(False, "sem_tese", "a peça não tem tese jurídica: não há pendência do método a aceitar", 1)
+    _pend, gaps, parada = _pendencias_do_completo(texto, a.pasta, reg)
+    if parada:
+        return sai(False, "etapa_por_fazer", "ainda há etapa do método a fazer antes de perguntar ao advogado",
+                   1, parada=parada)
+    if not gaps:
+        return sai(False, "sem_pendencias", "não há pendência a aceitar: gere a minuta", 1)
+    p = " ".join((a.palavras or "").split())
+    if not p or len(p) > 600:
+        return sai(False, "aceite_recusado", "--palavras leva a resposta dele, como ele escreveu (até 600 "
+                   "caracteres)", 1)
+    try:
+        conf = conferir_aceite(p, gaps)
+    except Recusa as e:
+        return sai(False, "aceite_recusado", str(e), 1)
+    rec = {"schema_version": SCHEMA_ACEITE, "gerado_por": "escolha_do_metodo.py", "palavras": p,
+           "pendencias": list(gaps), "pendencias_sha": _sha_lista(gaps), "conferencia": conf,
+           "escolha_selo": reg.get("selo"), "redacao_sha": _sha_redacao(a.pasta), "texto_sha": _sha_texto(texto),
+           "em": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    rec["selo"] = _selo(rec)
+    caminho = os.path.join(a.pasta, ACEITE)
+    with open(caminho + ".parcial", "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(rec, fh, ensure_ascii=False, indent=2)
+        fh.write("\n")
+    os.replace(caminho + ".parcial", caminho)
+    out = {"ok": True, "codigo": "aceite_gravado", "pendencias": len(gaps), "conferencia": conf["estado"]}
+    if conf["estado"] != "conferida":
+        out["aviso"] = ("resposta gravada SEM conferência nas mensagens do advogado (" + (conf.get("motivo") or "")
+                        + "); a minuta dirá isso na primeira pendência")
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
 
 
 def main(argv=None):
@@ -498,6 +881,10 @@ def main(argv=None):
     c.add_argument("--pasta", required=True)
     c.add_argument("--peca")
     sub.add_parser("situacao").add_argument("--pasta", required=True)
+    ac = sub.add_parser("aceitar-pendencias")
+    ac.add_argument("--pasta", required=True)
+    ac.add_argument("--peca", required=True)
+    ac.add_argument("--palavras", required=True)
     try:
         a = ap.parse_args(argv)
     except SystemExit as e:
@@ -533,12 +920,13 @@ def main(argv=None):
     if a.cmd == "situacao":
         print(json.dumps(dict(situacao(a.pasta), ok=True), ensure_ascii=False))
         return 0
+    if a.cmd == "aceitar-pendencias":
+        return _cmd_aceitar(a)
     texto = ""
     if a.peca:
         try:
-            with open(a.peca, encoding="utf-8") as fh:
-                texto = fh.read()
-        except OSError:
+            texto = texto_da_peca(a.peca)
+        except (OSError, ValueError):
             print(json.dumps({"ok": False, "codigo": "contrato_invalido", "mensagem": "a peça não foi lida"},
                              ensure_ascii=False))
             return 2

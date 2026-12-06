@@ -529,7 +529,112 @@ def _proximo_light(state, painel="painel_fragmento.py --registrar"):
             f'--agente-id <id> --voto aprovar|devolver --fundamentacao "..." --itens <lista do catálogo>`, depois a '
             f'síntese (`mandato --id relator`) e `proclamar`, emitindo e mostrando o painel a cada um.')
 
+
+# 03/12/2026: três devoluções seguidas da mesma peça (ou capítulo) dizem que o defeito não está na
+# redação, e sim no mapa que a orienta. A quarta tentativa só abre com o mapa revisto pelo
+# advogado (`--mapa-revisto "<o que mudou>"`), o contrapeso desta guarda. Estado legado, sem
+# `teto_devolucoes`, não tem teto (restrição nova nasce desligada).
+TETO_DEVOLUCOES = 3
+
+
+def _devolucoes_desde_o_mapa(ciclos, revisoes):
+    ultima = max([r.get("ciclo") for r in revisoes if isinstance(r, dict) and _is_int(r.get("ciclo"))]
+                 or [0])
+    return sum(1 for c in ciclos if isinstance(c, dict) and c.get("resultado") == "devolvido"
+               and _is_int(c.get("ciclo")) and c["ciclo"] >= ultima)
+
+
+def _msg_teto(st, devolucoes, teto, cmd):
+    return (f"a peça '{st.get('peca')}' voltou {devolucoes} vezes da turma desde o último mapa, e o "
+            f"teto é {teto}. Com {teto} devoluções o defeito está no mapa da peça (estratégia, ordem "
+            f"dos capítulos ou escopo), não na redação: leve ao advogado o que se repetiu nos "
+            f"acórdãos, revisem juntos o mapa e só então abra o ciclo, com `{cmd}`.")
+
+
+# 04/12/2026: voto às cegas. Cada vogal registra um voto PRELIMINAR com o primeiro retorno, antes
+# de as razões circularem no debate. O preliminar é selado (não vai ao painel nem aos outros
+# assentos) e não muda; o voto final, depois do debate, é o que conta. Sessão legada, sem
+# `voto_as_cegas`, segue sem preliminar (restrição nova nasce desligada). O voto final sem
+# preliminar ainda ENTRA, com aviso e a marca `sem_preliminar` no assento: as regras do julgador
+# vêm do servidor, e barrar aqui pararia toda sessão até a versão que pede o preliminar ser
+# liberada. Liberada essa versão, o aviso pode virar recusa.
+def _preliminar(st, c, args):
+    """True quando a chamada registra o preliminar. Recusa, antes de gravar, o que fere o rito."""
+    nome = NOMES[args.id]
+    if args.voto_preliminar is None:
+        return False
+    if not st.get("voto_as_cegas"):
+        raise Contrato(["esta sessão é anterior ao voto às cegas (04/12/2026): registre só o voto "
+                        "final, com --voto"], "sem_voto_as_cegas")
+    if args.voto is not None:
+        raise Contrato(["o voto preliminar e o final não entram juntos: o preliminar vem com o "
+                        "primeiro retorno do assento, antes do debate; o final, depois dele"],
+                       "preliminar_com_voto_final")
+    if args.voto_preliminar not in VOTOS:
+        raise Contrato([f"--voto-preliminar deve ser um de {VOTOS}"])
+    if not _full_str(args.fundamentacao):
+        raise Contrato(["--voto-preliminar exige --fundamentacao não-vazia (as razões do assento)"])
+    if not _full_str(c.get("agente_id")):
+        raise Contrato([f"cadeira '{args.id}' sem agente_id — atribua --agente-id antes do voto "
+                        f"preliminar (proveniência)"])
+    if c.get("voto_preliminar") in VOTOS:
+        raise Contrato([f"{nome} já registrou o voto preliminar, que é selado e não muda: o que o "
+                        f"assento concluir depois do debate vai no voto final"], "preliminar_ja_registrado")
+    if _votou(c) or _full_str(c.get("argumento_debate")) or st.get("fase") not in ("distribuicao", "debate"):
+        raise Contrato([f"o voto preliminar de {nome} chegou tarde: ele vem com o primeiro retorno do "
+                        f"assento, antes de as razões circularem. Siga para o voto final, que entra "
+                        f"marcado como sem preliminar"], "preliminar_tardio")
+    return True
+
+
+def _aviso_sem_preliminar(st, c, args):
+    """Voto final de vogal sem preliminar, em sessão com voto às cegas: entra, com aviso."""
+    if (args.voto is None or not st.get("voto_as_cegas") or _votou(c)
+            or c.get("voto_preliminar") in VOTOS):
+        return []
+    return [f"{NOMES[args.id]} votou sem o voto preliminar: nesta sessão cada vogal registra o "
+            f"preliminar com o primeiro retorno, antes do debate (`cadeira --id {args.id} "
+            f"--voto-preliminar aprovar|devolver --fundamentacao \"<razões>\"`). O voto entrou, "
+            f"marcado como sem preliminar."]
+
+
+_ATA_PRELIM = "%s: voto preliminar selado, antes do debate"
+
+
+def _cegas(st, c, args):
+    """(registra o preliminar?, aviso de voto final sem preliminar)."""
+    prelim = _preliminar(st, c, args)
+    if prelim and args.status is None:
+        args.status = "debatendo"
+    return prelim, _aviso_sem_preliminar(st, c, args)
+
+
+def _marca_preliminar(c, args, prelim, sem_prelim, agora):
+    """Grava no assento o preliminar, ou, no voto final, se mudou depois do debate ou veio sem
+    preliminar. Devolve o que vai na saída do comando."""
+    if args.voto is not None:
+        if c.get("voto_preliminar") in VOTOS:
+            c["mudou_apos_debate"] = args.voto != c["voto_preliminar"]
+            return {"mudou_apos_debate": c["mudou_apos_debate"]}
+        if sem_prelim:
+            c["sem_preliminar"] = True
+        return {}
+    if prelim:
+        c.update(voto_preliminar=args.voto_preliminar, preliminar_em=agora, status=args.status,
+                 argumento_debate=args.fundamentacao.strip())
+        return {"preliminar_selado": True}
+    return {}
+
+
+def _resumo_cegas(st):
+    """Na proclamação: quem mudou o voto depois do debate e quem votou sem preliminar."""
+    if not st.get("voto_as_cegas"):
+        return {}
+    cs = [c for c in st.get("cadeiras", []) if isinstance(c, dict)]
+    return {"mudaram_apos_debate": [NOMES[c["id"]] for c in cs if c.get("mudou_apos_debate")],
+            "sem_preliminar": [NOMES[c["id"]] for c in cs if c.get("sem_preliminar")]}
+
 # Tudo o que o principal usa, inclusive os nomes com sublinhado (o `import *` os pularia).
 __all__ = [_n for _n, _v in list(globals().items())
            if not _n.startswith("__") and type(_v) is not type(sys)]
-# selo dsr: sha256=d6bdcb377ba3ae152e8f7fc9569200119040da677df087e032209c526a0a39c4
+# selo dsr: sha256=64efde979c14a3a6f37625d2f7d8819927ffe8bbc37f1b65eba47707fd700010

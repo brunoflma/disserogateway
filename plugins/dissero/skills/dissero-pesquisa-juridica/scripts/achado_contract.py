@@ -267,26 +267,59 @@ def motivos_das_regras(achado, fontes):
         erros.append("human_attestation só é aceita com method=human")
 
     ementa = texto(achado.get("syllabus_literal"))
-    if natureza == "acordao":
-        obrigatorios = {"número": citacao.get("case_number"), "relator": citacao.get("rapporteur"), "trecho literal": ementa}
-    elif natureza in ("sumula", "tema"):
-        obrigatorios = {"identificador": citacao.get("identifier"), "tese literal": ementa, "status": citacao.get("status")}
-    elif natureza == "norma":
-        obrigatorios = {"tipo": citacao.get("norm_type"), "número": citacao.get("norm_number"), "data": citacao.get("norm_date"), "dispositivo": citacao.get("provision"), "texto": ementa, "vigência": citacao.get("validity")}
-    else:
-        obrigatorios = {"identificador": citacao.get("identifier") or citacao.get("case_number"), "trecho literal": ementa}
     if resultado == "confirmed":
-        ausentes = [nome for nome, valor in obrigatorios.items() if not texto(valor)]
+        ausentes = [nome for _, nome in _criterios_proprios_ausentes(achado)]
         if ausentes:
             erros.append("confirmed sem critérios próprios: " + ", ".join(ausentes))
         if achado.get("selected_for_use") and len(ementa) < 120:
             erros.append(f"syllabus_literal com {len(ementa)} caracteres; mínimo de 120 para uso na peça")
 
     erros.extend(motivos_situacao_tema(achado))
+    erros.extend(motivos_status_sumula(achado))
 
 
 
     return erros
+
+
+def _criterios_proprios_ausentes(achado):
+    '[(campo, nome)] dos critérios próprios da natureza do achado que estão vazios. É a regra'
+
+
+    citacao = achado.get("citation") or {}
+    natureza = achado.get("nature")
+    ementa = achado.get("syllabus_literal")
+    if natureza == "acordao":
+        pares = [("citation.case_number", "número", citacao.get("case_number")),
+                 ("citation.rapporteur", "relator", citacao.get("rapporteur")),
+                 ("syllabus_literal", "trecho literal", ementa)]
+    elif natureza in ("sumula", "tema"):
+        pares = [("citation.identifier", "identificador", citacao.get("identifier")),
+                 ("syllabus_literal", "tese literal", ementa),
+                 ("citation.status", "status", citacao.get("status"))]
+    elif natureza == "norma":
+        pares = [("citation.norm_type", "tipo", citacao.get("norm_type")),
+                 ("citation.norm_number", "número", citacao.get("norm_number")),
+                 ("citation.norm_date", "data", citacao.get("norm_date")),
+                 ("citation.provision", "dispositivo", citacao.get("provision")),
+                 ("syllabus_literal", "texto", ementa),
+                 ("citation.validity", "vigência", citacao.get("validity"))]
+    else:
+        pares = [("citation.identifier", "identificador",
+                  citacao.get("identifier") or citacao.get("case_number")),
+                 ("syllabus_literal", "trecho literal", ementa)]
+    return [(campo, nome) for campo, nome, valor in pares if not texto(valor)]
+
+
+def cadastro_incompleto_para_confirmar(achado):
+    '[(campo, nome)] do que falta no cadastro para que o achado, se a conferência disser'
+
+
+
+    faltam = list(_criterios_proprios_ausentes(achado))
+    if achado.get("nature") == "tema" and achado.get("situacao_tema") is None:
+        faltam.append(("situacao_tema", "situação do tema"))
+    return faltam
 
 
 
@@ -327,7 +360,27 @@ def motivos_situacao_tema(achado):
     if situacao == "cancelado" and confirmado and achado.get("selected_for_use"):
         erros.append("tema_cancelado_sem_tese_aplicavel: tema cancelado não tem tese aplicável e "
                      "não vai à peça como fundamento; registre-o sem selected_for_use")
+    status = texto((achado.get("citation") or {}).get("status"))
+    if (situacao in ("julgado", "revisado") and confirmado
+            and _RX_STATUS_AFETADO.search(status)):
+        erros.append("situacao_tema_contradiz_status: o status da citação diz afetação e a "
+                     "situação diz tese firmada; confira na página do tribunal e acerte os dois")
     return erros
+
+
+
+
+_RX_STATUS_SEM_APLICACAO = re.compile(r"\b(cancelad[oa]|revogad[oa]|superad[oa])\b", re.IGNORECASE)
+
+
+def motivos_status_sumula(achado):
+    confirmado = (achado.get("verification") or {}).get("result") == "confirmed"
+    status = texto((achado.get("citation") or {}).get("status"))
+    if (achado.get("nature") == "sumula" and confirmado and achado.get("selected_for_use")
+            and _RX_STATUS_SEM_APLICACAO.search(status)):
+        return ["sumula_cancelada_sem_aplicacao: súmula cancelada, revogada ou superada não vai à "
+                "peça como fundamento; registre-a sem selected_for_use"]
+    return []
 
 
 def validar_documento(dados, schema_path=SCHEMA_PADRAO, fontes_path=FONTES_PADRAO):

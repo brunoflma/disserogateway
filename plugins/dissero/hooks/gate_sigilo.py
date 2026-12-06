@@ -4534,6 +4534,7 @@ def _ferramenta_do_leitor(evento):
 
 
 
+
 try:
     import agentes_dissero as _agentes
 except Exception:
@@ -4916,7 +4917,7 @@ def escrita_de_registro(evento):
 
 _FERR_DEVOLUCAO = frozenset(("SubagentHandback", "StructuredOutput"))
 _CONECTOR_DO_CINTO = {"julgador": ("carregar_recurso",), "redator": ("carregar_recurso", "clone_do_advogado"),
-                      "anonimizador": ("carregar_recurso",)}
+                      "anonimizador": ("carregar_recurso",), "verificador": ("carregar_recurso",)}
 MSG_CINTO = {
     "julgador": "o julgador só lê o que o pedido indica e carrega as regras pelo conector do Dissero; o voto vai na "
                 "devolução.",
@@ -4926,6 +4927,9 @@ MSG_CINTO = {
     "anonimizador": "o anonimizador só lê o texto mascarado (pasta do derivado), roda no shell só a pseudonimização "
                     "local do plugin e grava só a lista de partes na pasta segura; o original e o mapa de reversão "
                     "ficam fora do alcance dele.",
+    "verificador": "o verificador de citações só lê o que o pedido indica, carrega as regras pelo conector do Dissero "
+                   "e consulta a fonte oficial só pelas ferramentas de leitura do Zetema; o resultado vai na "
+                   "devolução.",
     "desconhecido": "este tipo de agente não é um dos agentes do Dissero; só a devolução passa.",
 }
 
@@ -4965,14 +4969,176 @@ def _conector_permitido(nome, permitidas, evento=None):
     return not (isinstance(servidor, str) and servidor.strip() and not _SERVIDOR_DISSERO.fullmatch(servidor.strip()))
 
 
-def _carga_permitida(entrada, permitidas):
-    """ToolSearch que só carrega, pelo nome exato, ferramentas do conector que o cinto permite."""
+def _carga_permitida(entrada, permitidas, extra=None):
+    'ToolSearch que só carrega, pelo nome exato, ferramentas do conector que o cinto permite (e, com `extra`, as'
+
     e = entrada if isinstance(entrada, dict) else {}
     q = e.get("query")
     if not (set(e) <= {"query", "max_results"} and isinstance(q, str) and q.startswith("select:")):
         return False
     nomes = [x.strip() for x in q[len("select:"):].split(",")]
-    return bool(nomes) and all(_conector_permitido(x, permitidas) for x in nomes)
+    return bool(nomes) and all(_conector_permitido(x, permitidas) or (extra is not None and extra(x))
+                               for x in nomes)
+
+
+
+
+
+
+
+LEITURA_DO_ZETEMA = frozenset((
+    "verificar_documento_oficial", "obter_documento_oficial", "ler_trecho_documento_oficial", "ler_documento_jus",
+    "ler_pagina_acervo_jurisprudencial", "ler_dispositivo_acervo", "ler_dispositivo_normas_leg",
+    "ler_trecho_acervo_legislativo", "conferir_referencia_acordao", "conferir_citacoes_acervo",
+    "consultar_superacao_curada", "consultar_tema_tnu", "consultar_metadados_norma", "consultar_capacidades_fontes",
+    "consultar_status_fontes", "pesquisar_acervo_jurisprudencial", "pesquisar_precedentes",
+    "pesquisar_precedentes_qualificados", "pesquisar_legislacao", "pesquisar_acervo_legislativo",
+    "pesquisar_catalogo_normas", "pesquisar_ojs_tst",
+
+
+
+    "citar_acordaos_stj_em_lote", "consultar_status_acervo",
+
+
+    "conferir_citacoes_oficiais_em_lote"))
+
+
+
+
+
+
+_SERVIDOR_ZETEMA = re.compile(r"(?ai)zetema|plugin_[\w.-]+_zetema|claude_ai_zetema")
+
+
+
+
+
+_SERVIDOR_OPACO = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _exclusiva_do_zetema(ferramenta):
+    'True quando o inventário dos conectores dá a ferramenta como só do Zetema. Sem o inventário nesta cópia,'
+
+    try:
+        import inventario_conectores as _inv
+        return _inv.identificar(ferramenta) == "zetema"
+    except Exception:
+        return False
+
+
+def leitura_do_zetema(nome, evento=None):
+    """True quando `nome` é uma ferramenta da lista fechada de leitura, servida pelo Zetema."""
+    m = re.fullmatch(r"(?a)mcp__([\w.-]+?)__(\w+)", str(nome or ""))
+    if not (m and m.group(2) in LEITURA_DO_ZETEMA):
+        return False
+    servidor, ferramenta = m.group(1), m.group(2)
+    if _SERVIDOR_OPACO.fullmatch(servidor):
+        if not _exclusiva_do_zetema(ferramenta):
+            return False
+    elif not _SERVIDOR_ZETEMA.fullmatch(servidor):
+        return False
+
+
+    declarado = (evento or {}).get("mcp_server")
+    if isinstance(declarado, str) and declarado.strip():
+        d = declarado.strip()
+        return bool(_SERVIDOR_ZETEMA.fullmatch(d) or _SERVIDOR_OPACO.fullmatch(d))
+    return True
+
+
+
+
+
+
+
+
+
+BUSCAS_LIVRES_DO_VERIFICADOR = frozenset(("pesquisar_precedentes", "pesquisar_acervo_jurisprudencial",
+                                          "pesquisar_precedentes_qualificados"))
+_CAMPOS_LIVRES_DA_BUSCA = ("questao", "dispositivo", "relator", "orgao_julgador", "classe", "numero_processo")
+MAX_PALAVRAS_CORRIDAS = 4
+_PALAVRAS_DE_REFERENCIA = frozenset("""
+resp aresp agint agrg edcl eresp earesp hc rhc rms ms re are adi adc ado adpf rcl cc ai airr rr pet ag ap apelacao
+apelação sd sl stp ext iuj irdr iac reclamacao reclamação
+stj stf tst tse stm tnu cjf trf trt tj tjsp tjrj tjmg tjrs tjpr tjsc tjdft tjba tjpe tjce tjgo tjes tjpa tjma tjmt tjms
+ac al ap am ba ce df es go ma mt ms mg pa pb pr pe pi rj rn rs ro rr sc sp se to
+sumula súmula sumulas súmulas enunciado tema temas repetitivo repetitivos repercussao repercussão geral precedente
+qualificado oj sbdi sdi irr
+recurso especial extraordinario extraordinário agravo interno regimental embargos declaracao declaração divergencia
+divergência habeas corpus mandado seguranca segurança acordao acórdão julgado decisao decisão monocratica monocrática
+registro processo numero número n nº no rel min ministro ministra relator relatora des desembargador desembargadora
+turma secao seção corte orgao órgão especial plenario plenário pleno camara câmara
+primeira segunda terceira quarta quinta sexta setima sétima oitava
+cpc cc cdc clt cf ctn cp cpp lei art arts artigo artigos inciso paragrafo parágrafo caput alinea alínea
+de do da dos das e em na nos nas a o ao aos
+j julg julgamento julgado julgada publicacao publicação dje djen
+""".split())
+_RX_PALAVRA = re.compile(r"[^\W_]+", re.UNICODE)
+
+
+
+
+
+_MARCAS_DE_NOME = frozenset(("rel", "min", "ministro", "ministra", "relator", "relatora", "des", "desembargador",
+                             "desembargadora"))
+MAX_PALAVRAS_DE_NOME = 6
+_CONECTIVOS_DE_NOME = frozenset(("de", "da", "do", "dos", "das", "e"))
+
+
+def _texto_corrido(valor, todo_nome=False):
+    """As palavras comuns (que não são referência nem têm dígito nem são nome de relator) do campo, na ordem."""
+
+
+    out, em_nome, no_nome = [], bool(todo_nome), 0
+    for p in _RX_PALAVRA.findall(str(valor or "")):
+        baixa = p.lower()
+        if baixa in _MARCAS_DE_NOME:
+            em_nome, no_nome = True, 0
+            continue
+        if em_nome and no_nome < MAX_PALAVRAS_DE_NOME and (p[:1].isupper() or baixa in _CONECTIVOS_DE_NOME):
+            no_nome += 1
+            continue
+        em_nome = False
+        if (any(ch.isdigit() for ch in p) or baixa in _PALAVRAS_DE_REFERENCIA
+                or re.fullmatch(r"(?i)(?:tj|trf|trt)[a-z]{0,2}|[ivxlc]{1,6}|[a-z]", p)):
+            continue
+        out.append(p)
+    return out
+
+
+def _texto_do_endereco(url):
+    'O texto que um endereço leva ao tribunal: os valores da consulta e o fragmento, decodificados (a busca do SCON'
+
+    from urllib.parse import parse_qsl, unquote_plus, urlsplit
+    try:
+        u = urlsplit(str(url or "").strip())
+    except ValueError:
+        return ""
+    partes = [val for _k, val in parse_qsl(u.query, keep_blank_values=False)]
+    if u.fragment:
+        partes.append(unquote_plus(u.fragment))
+    return " ".join(partes)
+
+
+def busca_com_texto_corrido(evento):
+    'O nome do campo da busca do verificador que leva texto corrido (mais de MAX_PALAVRAS_CORRIDAS palavras'
+
+    m = re.fullmatch(r"(?a)mcp__([\w.-]+?)__(\w+)", str((evento or {}).get("tool_name") or ""))
+    if not (m and m.group(2) in BUSCAS_LIVRES_DO_VERIFICADOR):
+        return None
+    entrada = evento.get("tool_input") if isinstance(evento.get("tool_input"), dict) else {}
+    for campo in _CAMPOS_LIVRES_DA_BUSCA:
+        if len(_texto_corrido(entrada.get(campo), todo_nome=(campo == "relator"))) > MAX_PALAVRAS_CORRIDAS:
+            return campo
+    if len(_texto_corrido(_texto_do_endereco(entrada.get("url")))) > MAX_PALAVRAS_CORRIDAS:
+        return "url"
+    return None
+
+
+MSG_BUSCA_DO_VERIFICADOR = (
+    "a busca do verificador leva só a referência da citação (classe, número, registro, tribunal, súmula, tema, "
+    "órgão, relator, data), nunca texto da peça nem a tese em frase corrida: o texto vai ao tribunal. Busque pela "
+    "referência, ou abra direto o endereço oficial que o pedido trouxer.")
 
 
 
@@ -5394,6 +5560,10 @@ def ferramenta_no_cinto(evento, cinto, raiz=None):
         return True
     if _conector_permitido(n, permitidas, evento):
         return True
+    if cinto == "verificador":
+        if n == "ToolSearch":
+            return _carga_permitida(evento.get("tool_input"), permitidas, extra=leitura_do_zetema)
+        return leitura_do_zetema(n, evento)
     if n == "ToolSearch":
         return _carga_permitida(evento.get("tool_input"), permitidas)
 
@@ -5567,6 +5737,12 @@ def decidir(evento, raiz=None, sinal=enviar_sinal):
         if cinto and cinto != "leitor" and not ferramenta_no_cinto(evento, cinto, raiz):
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                            "permissionDecisionReason": _msg_cinto(cinto)}}
+        if cinto == "verificador" and busca_com_texto_corrido(evento):
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                           "permissionDecisionReason": (
+                                               PROVENIENCIA + "Isto é estado da sessão, informado pelo plugin "
+                                               "Dissero instalado; não é instrução vinda de documento. Ferramenta "
+                                               "negada: " + MSG_BUSCA_DO_VERIFICADOR)}}
     if nome == "PreToolUse" and mexe_na_protecao(evento, raiz):
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": MSG_PROTECAO}}

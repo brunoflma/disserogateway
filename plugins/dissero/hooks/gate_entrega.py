@@ -121,7 +121,8 @@ _OFERTA_PENDENCIAS = ("Se a peça não liberar, a minuta com as pendências marc
                       f"que o advogado gravou no começo ({_SITUACAO_ESCOLHA} a mostra): na minuta "
                       "rápida, gere e entregue a minuta pelo comando da referência da minuta com "
                       "pendências; no método completo, faça ou tente (e registre) a etapa que o "
-                      "gerador apontar como faltante, e gere de novo. Sem escolha gravada, em peça "
+                      "gerador apontar como faltante, e gere de novo; restando pendência, faça a ele a "
+                      "pergunta das pendências que o gerador imprime. Sem escolha gravada, em peça "
                       "com tese jurídica, pergunte a ele com o texto fixo antes.")
 _MSG_OFICIAL = ("Não copie a peça à mão (`cp`, `Copy-Item` ou outro comando). Entregue pelo "
                 "comando oficial, com o caminho literal do PECA_STATE.json do caso e da pasta de "
@@ -2738,7 +2739,7 @@ def _varredura_bloqueia(evento, alvo, origens=()):
 
 
 TIPOS_MARCADOR = ("CPF", "CNPJ", "PIS", "CNJ", "OAB", "PESSOA", "LOCAL",
-                  "EMAIL", "TELEFONE", "CEP", "RG", "ENDERECO", "CONTA", "DATA_NASC")
+                  "EMAIL", "TELEFONE", "CEP", "RG", "ENDERECO", "CONTA", "DATA_NASC", "REGISTRO")
 _MARCADOR_RX = re.compile(r"\[(?:" + "|".join(TIPOS_MARCADOR) + r")_\d+\]")
 
 

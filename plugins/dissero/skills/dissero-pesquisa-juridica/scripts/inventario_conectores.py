@@ -114,7 +114,22 @@ CONECTORES = {
                         "conferir_evidencias_pesquisa", "ler_documento_jus", "consultar_fontes_publicas_mcp_ai",
                         "pesquisar_acervo_legislativo", "ler_dispositivo_acervo", "ler_trecho_acervo_legislativo",
                         "navegar_portal_protegido", "consultar_status_acervo", "pesquisar_catalogo_normas",
-                        "consultar_metadados_norma"),
+                        "consultar_metadados_norma",
+
+
+
+
+
+
+
+                        "conferir_citacoes_acervo", "conferir_referencia_acordao", "consultar_superacao_curada",
+
+                        "citar_acordaos_stj_em_lote",
+
+
+                        "conferir_citacoes_oficiais_em_lote",
+                        "consultar_tema_tnu", "ler_dispositivo_normas_leg", "ler_pagina_acervo_jurisprudencial",
+                        "pesquisar_acervo_jurisprudencial", "pesquisar_ojs_tst"),
         "capacidades": ("descoberta_jurisprudencia", "confirmacao_oficial", "legislacao", "jurimetria",
                         "diligencia_cadastral"),
     },

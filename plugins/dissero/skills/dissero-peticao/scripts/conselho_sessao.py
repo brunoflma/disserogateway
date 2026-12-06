@@ -300,15 +300,33 @@ def cmd_novo_ciclo(args):
                         f"uma deliberação pela metade"])
     if args.session_id is not None and not _full_str(args.session_id):
         raise Contrato(["--session-id não pode ser vazio"])
+    mapa = getattr(args, "mapa_revisto", None)
+    if mapa is not None and not _full_str(mapa):
+        raise Contrato(["--mapa-revisto não pode ser vazio: diga o que mudou no mapa da peça"])
+    teto = st.get("teto_devolucoes")
+    revisoes = [dict(r) for r in _d(st, "revisoes_do_mapa", list) if isinstance(r, dict)]
     ciclos = _arquivar_ciclo(st)
+    devolucoes = _devolucoes_desde_o_mapa(ciclos, revisoes)
     peca = args.peca if _full_str(getattr(args, "peca", None)) else st.get("peca")
     novo_st = _estado_inicial(peca, st.get("risco"), novo, st.get("autor_id"),
                               st.get("isolamento", {}))
     novo_st["ciclos"] = ciclos
-    for k in ("session_id", "perfil_modelo", "modelo_autor_pedido", "variante", "escolha_conselho"):
+    for k in ("session_id", "perfil_modelo", "modelo_autor_pedido", "variante", "escolha_conselho",
+              "teto_devolucoes", "voto_as_cegas"):
         if st.get(k):
             novo_st[k] = st[k]
     _trocar_variante(novo_st, st, args)
+    # O teto vem depois das recusas da variante, que dizem mais (a light não toma o lugar do
+    # completo que devolveu), e antes de gravar: recusado, nada muda no arquivo.
+    if _is_int(teto) and devolucoes >= teto and mapa is None:
+        raise Contrato([_msg_teto(st, devolucoes, teto, _cmd_sessao(
+            args.state, "novo-ciclo", '--mapa-revisto "<o que mudou no mapa>"'))], "teto_de_devolucoes")
+    if mapa is not None:
+        revisoes.append({"ciclo": novo, "o_que_mudou": mapa.strip(), "em": args.ts,
+                         "devolucoes_antes": devolucoes})
+        devolucoes = 0
+    if revisoes:
+        novo_st["revisoes_do_mapa"] = revisoes
     if args.session_id is not None:
         novo_st["session_id"] = args.session_id.strip()
     _toca(novo_st, args.ts)
@@ -319,6 +337,8 @@ def cmd_novo_ciclo(args):
     _gravar(args.state, novo_st)
     return _saida("ciclo_aberto", [f"ciclo {atual} arquivado; ciclo {novo} aberto em {args.state}"], 0,
                   extra={"ciclo": novo, "ciclos_arquivados": len(ciclos), "fase": "distribuicao",
+                         **({"devolucoes_desde_o_mapa": devolucoes,
+                             "tentativas_restantes": max(teto - devolucoes, 0)} if _is_int(teto) else {}),
                          "proximo_passo": _proximo_passo_painel(args.state)})
 
 
@@ -401,6 +421,10 @@ def cmd_abrir(args):
                 f"arquiva o anterior em 'ciclos'. Para recomeçar do zero, remova o arquivo à mão."])
     st = _estado_inicial(args.peca, args.risco, ciclo, args.autor_id, {"modo": args.modo})
     st.update(luz)
+    # 03/12/2026: sessão nova nasce com o teto de devoluções; a legada (sem o campo) segue sem ele.
+    st["teto_devolucoes"] = TETO_DEVOLUCOES
+    # 04/12/2026: e com o voto às cegas dos vogais antes do debate; a legada segue sem ele.
+    st["voto_as_cegas"] = True
     if args.session_id:
         st["session_id"] = args.session_id.strip()
     if args.perfil:
@@ -494,20 +518,23 @@ def cmd_cadeira(args):
             raise Contrato(["--voto exige --fundamentacao não-vazia (voto sem fundamento não conta)"])
         if not _full_str(c.get("agente_id")):
             raise Contrato([f"cadeira '{args.id}' sem agente_id — atribua --agente-id antes de votar (proveniência)"])
+    prelim, sem_prelim = _cegas(st, c, args)
     lote, rev = _mexe(st, args), _revisao(st, c, args)
+    extra_voto = _marca_preliminar(c, args, prelim, sem_prelim, _agora())
     if args.voto is not None:
         c.update(voto=args.voto, fundamentacao=args.fundamentacao.strip(), status="votou",
                  registrado_em=_agora(), docx_sha256=_prov("hash_julgado", st, args.state))
-    elif args.status is not None:
+    elif not prelim and args.status is not None:
         c["status"] = args.status
         if _full_str(args.fundamentacao):
             c["argumento_debate"] = args.fundamentacao.strip()
     _toca(st, args.ts)
-    _evento(st, NOMES[args.id], _ata(NOMES[args.id], args, rev), args.ts, **rev)
+    _evento(st, NOMES[args.id], _ATA_PRELIM % NOMES[args.id] if prelim else _ata(NOMES[args.id], args, rev),
+            args.ts, **rev)
     _gravar(args.state, st)
     return _saida("cadeira_atualizada", [], 0, extra=_defasado(args.state, st, f0, {
-        "id": args.id, "status": c["status"], "voto": c["voto"],
-        "avisos": (_prov("aviso_proveniencia", st, args.state, args.agente_id) or []) + lote},
+        "id": args.id, "status": c["status"], "voto": c["voto"], **extra_voto,
+        "avisos": (_prov("aviso_proveniencia", st, args.state, args.agente_id) or []) + lote + sem_prelim},
         args.voto))
 
 
@@ -724,7 +751,8 @@ def cmd_proclamar(args):
         f"Resultado proclamado por maioria: {args.resultado.upper()} (placar {r['placar']})."), args.ts,
         tipo="proclamacao")
     _gravar(args.state, st)
-    return _saida("proclamado", [], 0, extra=_defasado(args.state, st, f0, {"placar": r["placar"]}))
+    return _saida("proclamado", [], 0, extra=_defasado(args.state, st, f0,
+                                                        {"placar": r["placar"], **_resumo_cegas(st)}))
 
 
 def cmd_mandato(args):
@@ -876,10 +904,12 @@ def main():
     opc("abrir", "ciclo", type=int)
     opc("novo-ciclo", "ciclo", type=int)
     opc("novo-ciclo", "peca")
+    opc("novo-ciclo", "mapa-revisto")
     opc("dispensar", "justificativa", default="")
     for n in ("cadeira", "relator", "art942"):
         opc(n, "agente-id", "status", "voto", "fundamentacao", "modelo", "evento")
     opc("cadeira", "id", required=True)
+    opc("cadeira", "voto-preliminar")
     opc("art942", "assento")
     opc("fase", "fase", required=True)
     opc("fase", "evento")
@@ -915,4 +945,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-# selo dsr: sha256=52805ef9705448a4b8d0bd09e12798d244d925bb55f7c5a8fffac74100985485
+# selo dsr: sha256=3969f4fe21dd39d9ad6642c2b8d54e278425025677c3cf984340e14d3c2273c6
