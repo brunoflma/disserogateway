@@ -35,6 +35,16 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
 import argparse
 import datetime
 import hashlib
@@ -44,9 +54,25 @@ import re
 import sys
 import unicodedata
 
+try:
+    import inventario_conectores as _inv
+except Exception:
+    _inv = None
+
 NOME = "PESQUISA_TENTADA.json"
 SCHEMA = "dsr.pesquisa_tentada.v1"
 MOTIVOS = ("conector_ausente", "conector_falhou", "sigilo")
+ZETEMA_DECLARADO = ("ausente", "nao_usar", "falhou")
+
+
+_RX_CASA = re.compile(r"\s*(?:zetema|jurisprudenciaia)(?!\w)", re.I)
+
+
+_RX_MCP_CASA = re.compile(r"\s*`?mcp__(?:plugin_[a-z0-9_\-]*?_)?(?:zetema|jurisprudenciaia)__", re.I)
+
+
+_RX_NEGA_CASA = re.compile(r"(?<!\w)(?:nao|sem|nem|indisponi\w*|ausen\w*|falh\w*|fora do ar|erro|cota|bloque\w*|"
+                           r"recus\w*|desconect\w*|desligad\w*)(?!\w)", re.I)
 ACHADOS_SCHEMAS = ("dsr.achados.v2", "dsr.achados.v3")
 
 
@@ -191,7 +217,7 @@ class Recusa(Exception):
 
 
 def montar(pasta, resultado, achados=None, consultas=(), motivo=None, detalhe=None, procurados=None,
-           ferramenta=None, erro=None, agora=None):
+           ferramenta=None, erro=None, agora=None, zetema=None):
     """O registro pronto para gravar; levanta Recusa com a frase do que falta."""
     reg = {"schema_version": SCHEMA, "gerado_por": "pesquisa_tentada.py", "resultado": resultado,
            "em": (agora or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -234,6 +260,21 @@ def montar(pasta, resultado, achados=None, consultas=(), motivo=None, detalhe=No
         reg["impedimento"] = imp
     else:
         raise Recusa("resultado fora de: achados, sem_resultado, impossivel")
+    if zetema is not None:
+        if zetema not in ZETEMA_DECLARADO:
+            raise Recusa("--zetema é um de: " + ", ".join(ZETEMA_DECLARADO))
+        if resultado == "achados":
+            raise Recusa("--zetema só se declara no registro sem achados")
+        motivo_imp = (reg.get("impedimento") or {}).get("motivo") if isinstance(reg.get("impedimento"), dict) else None
+        if zetema == "falhou" and motivo_imp == "conector_ausente":
+            raise Recusa("--zetema falhou contradiz o conector ausente: se o Zetema foi chamado, ele estava na sessão")
+        if zetema in ("ausente", "nao_usar") and _casa_nos_campos(reg):
+            raise Recusa(f"--zetema {zetema} contradiz o registro, que já nomeia o Zetema como fonte consultada ou "
+                         "ferramenta chamada; sem a declaração, o registro já vale")
+        if zetema == "falhou" and motivo_imp is None:
+            raise Recusa("--zetema falhou é para o registro de impossibilidade (o Zetema chamado e sem resposta); "
+                         "na busca sem resultado, nomeie a consulta «Zetema: <termos>»")
+        reg["zetema"] = zetema
     reg["selo"] = _selo(reg)
     return reg
 
@@ -308,6 +349,92 @@ def ler(pasta):
     return reg, motivo
 
 
+def passou_pela_casa(reg):
+    'O registro mostra a pesquisa da casa (o Zetema, ou o JurisprudênciaIA que ele integra) ou'
+
+
+    reg = reg or {}
+    if reg.get("resultado") == "achados" or reg.get("zetema") in ZETEMA_DECLARADO:
+        return True
+    imp = reg.get("impedimento") if isinstance(reg.get("impedimento"), dict) else {}
+    if imp.get("motivo") == "sigilo":
+        return True
+    return _casa_nos_campos(reg)
+
+
+def _casa_nos_campos(reg):
+    """A casa aparece, como fonte que rodou, numa consulta, na ferramenta ou nos procurados?"""
+    imp = reg.get("impedimento") if isinstance(reg.get("impedimento"), dict) else {}
+    nomes = [c.get("fonte", "") for c in reg.get("consultas") or [] if isinstance(c, dict)]
+    nomes += [imp.get("ferramenta") or ""] + list(imp.get("procurados") or [])
+    return any(_nome_da_casa(n) for n in nomes)
+
+
+def _nome_da_casa(nome):
+    'O nome (fonte, ferramenta ou conector) é da pesquisa da casa? Pelo nome do produto, ou pela'
+
+
+
+
+    n = _sem_acento(str(nome or ""))
+    rotulo = n.split(":", 1)[0]
+    if _RX_NEGA_CASA.search(rotulo):
+        return False
+    if _RX_CASA.match(rotulo) or _RX_MCP_CASA.match(rotulo):
+        return True
+    if _inv is None:
+        return False
+    prefixos = tuple(p for p, c in _inv.PREFIXOS_EXCLUSIVOS.items() if c == _inv.CASA_PESQUISA)
+    assinaturas = set()
+    for cid in (_inv.CASA_PESQUISA, _inv.AVULSO_DA_CASA):
+        assinaturas.update(_inv.CONECTORES.get(cid, {}).get("assinaturas") or ())
+    m = re.match(r"\s*([a-z0-9_\-]+)", n)
+    for tok in ([m.group(1)] if m else []):
+        tok = tok.rsplit("__", 1)[-1]
+        if tok.startswith(prefixos) or tok in assinaturas:
+            return True
+    return False
+
+
+def recusa_so_terceiro(porque, reg, pasta=None):
+    """A parada do método completo quando a pesquisa registrada não passou pela casa."""
+    pasta_cmd = _q(os.path.abspath(pasta)) if pasta else '"<pasta da peça>"'
+    script = _q(os.path.abspath(__file__))
+    imp = reg.get("impedimento") if isinstance(reg.get("impedimento"), dict) else {}
+    fontes = [c.get("fonte", "") for c in reg.get("consultas") or [] if isinstance(c, dict)]
+    fontes += [x for x in [imp.get("ferramenta")] + list(imp.get("procurados") or []) if x]
+    vistas = ", ".join(dict.fromkeys(f for f in fontes if f)) or "uma fonte que não é a da casa"
+    return (
+        "PARADA: o advogado escolheu o MÉTODO COMPLETO, e a pesquisa registrada só passou por fonte de "
+        f"terceiro ({vistas}).\n"
+        f"  A pesquisa é exigida porque {porque}.\n"
+        "  Ferramenta de terceiro sem cota, com erro ou sem resultado é pista que faltou, não pesquisa feita:\n"
+        "  no método completo, a pesquisa da casa (Zetema) entra como complemento, e a confirmação oficial\n"
+        "  nunca depende de terceiro.\n"
+        "  O que fazer AGORA, nesta mesma resposta, sem perguntar ao advogado:\n"
+        "  1. Rode as teses da peça pelo Zetema, pela skill dissero-pesquisa-juridica (descoberta e\n"
+        "     confirmação oficial), e use na peça só o confirmado.\n"
+        "  2. Registre de novo, com o que a pesquisa der:\n"
+        f"     python {script} registrar --pasta {pasta_cmd} --achados \"<achados.json>\"\n"
+        "     ou, se o Zetema também não achou nada, `--sem-resultado` com uma --consulta por fonte\n"
+        "     (\"Zetema: <termos>\" e a do terceiro).\n"
+        "  3. Se o Zetema JÁ foi chamado, NÃO o chame de novo (uma tentativa só): o nome genérico da\n"
+        "     ferramenta (sem o conector, como `mcp__<código>__pesquisar_precedentes`) não diz de quem ela\n"
+        "     é. Sem resultado, registre `--sem-resultado --consulta \"Zetema: <termos>\"`; com erro, registre\n"
+        "     com o produto nomeado (`--ferramenta \"Zetema <ferramenta>\"`) ou com `--zetema falhou`.\n"
+        "  4. Só se o Zetema NÃO estiver conectado nesta sessão (nenhuma ferramenta dele visível), ou se o\n"
+        "     perfil da banca o dispensar, registre de novo com `--zetema ausente` ou `--zetema nao_usar`.\n"
+        "  Toda declaração sai impressa na pendência que o advogado lê.\n"
+        "  5. Gere a minuta de novo, com o mesmo comando.")
+
+
+AVISO_SO_TERCEIRO = ("registro só com fonte de terceiro: vale para a minuta rápida; no método completo o gerador "
+                     "para e manda rodar o Zetema (ou nomeá-lo, se já falhou, ou declarar --zetema ausente|nao_usar|falhou)")
+
+_ZETEMA_PT = {"ausente": "o Zetema, a pesquisa jurídica da casa, não estava conectado nesta sessão",
+              "nao_usar": "o perfil da banca dispensa o Zetema, a pesquisa jurídica da casa",
+              "falhou": "o Zetema, a pesquisa jurídica da casa, foi chamado e não respondeu"}
+
 _MOTIVO_PT = {"conector_ausente": "não havia conector de pesquisa de jurisprudência ligado nesta sessão",
               "conector_falhou": "o conector de pesquisa de jurisprudência não respondeu",
               "sigilo": "o caso é sigiloso e a pesquisa em serviço externo não foi feita"}
@@ -317,12 +444,16 @@ def pendencia(reg):
     'A frase da pendência para a lista da minuta, em português de advogado, ou None quando a'
 
     r = (reg or {}).get("resultado")
+    casa = f"; {_ZETEMA_PT[reg['zetema']]}" if (reg or {}).get("zetema") in _ZETEMA_PT else ""
     if r == "sem_resultado":
         fontes = ", ".join(dict.fromkeys(c["fonte"] for c in reg["consultas"]))
-        return (f"pesquisa de jurisprudência feita sem resultado aproveitável ({fontes}): as teses seguem sem "
-                f"precedente conferido, e os trechos marcados dependem de pesquisa do advogado")
+        return (f"pesquisa de jurisprudência feita sem resultado aproveitável ({fontes}{casa}): as teses seguem "
+                f"sem precedente conferido, e os trechos marcados dependem de pesquisa do advogado")
     if r == "impossivel":
-        return (f"pesquisa de jurisprudência não realizada: {_MOTIVO_PT[reg['impedimento']['motivo']]}. "
+        imp = reg["impedimento"]
+        if not casa and imp.get("motivo") == "conector_falhou" and _nome_da_casa(imp.get("ferramenta")):
+            casa = f"; {_ZETEMA_PT['falhou']}"
+        return (f"pesquisa de jurisprudência não realizada: {_MOTIVO_PT[imp['motivo']]}{casa}. "
                 f"Nenhum precedente desta minuta foi conferido; a pesquisa fica por fazer antes do protocolo")
     return None
 
@@ -399,12 +530,15 @@ def recusa(porque, problema, causa=None, pasta=None, arquivo=None):
         "     \"<fonte>: <termos>\"` se buscou e não achou; `--impossivel --motivo <conector_ausente|\n"
         "     conector_falhou|sigilo> --detalhe \"<o que aconteceu>\"` se não pôde pesquisar.\n"
         "  3. Gere a minuta de novo, com o mesmo comando.\n"
-        "  A pesquisa que não pôde ser feita NÃO segura o arquivo: registrada a impossibilidade, a\n"
-        "  minuta sai, com a pendência escrita para o advogado. Não entregue a peça por outro caminho.")
+        "  A pesquisa que não pôde ser feita NÃO segura o arquivo: registrada a impossibilidade, ela\n"
+        "  entra na lista de pendências (no método completo, a que o advogado responde antes da minuta).\n"
+        "  No método completo, a pesquisa conta só se passou pela da casa (Zetema).\n"
+        "  Não entregue a peça por outro caminho.")
 
 
-def exigir(texto, pasta):
+def exigir(texto, pasta, completo=False):
     'Para o gerador da minuta: (registro ou None, pendências a listar, texto da parada ou None).'
+
 
 
 
@@ -415,6 +549,8 @@ def exigir(texto, pasta):
     reg, causa, problema, arquivo = diagnosticar(pasta)
     if reg is None:
         return None, [], recusa(porque, problema, causa=causa, pasta=pasta, arquivo=arquivo)
+    if completo and not passou_pela_casa(reg):
+        return None, [], recusa_so_terceiro(porque, reg, pasta)
     pend = []
     frase = pendencia(reg)
     if frase:
@@ -474,6 +610,7 @@ def main(argv=None):
     r.add_argument("--procurados")
     r.add_argument("--ferramenta")
     r.add_argument("--erro")
+    r.add_argument("--zetema", choices=ZETEMA_DECLARADO)
     c = sub.add_parser("conferir")
     c.add_argument("--pasta", required=True)
     c.add_argument("--peca")
@@ -489,13 +626,16 @@ def main(argv=None):
         resultado = "achados" if a.achados else ("sem_resultado" if a.sem_resultado else "impossivel")
         try:
             reg = montar(a.pasta, resultado, achados=a.achados, consultas=a.consulta, motivo=a.motivo,
-                         detalhe=a.detalhe, procurados=a.procurados, ferramenta=a.ferramenta, erro=a.erro)
+                         detalhe=a.detalhe, procurados=a.procurados, ferramenta=a.ferramenta, erro=a.erro,
+                         zetema=a.zetema)
         except Recusa as e:
             print(json.dumps({"ok": False, "codigo": "registro_recusado", "mensagem": str(e)}, ensure_ascii=False))
             return 1
         caminho = gravar(a.pasta, reg)
-        print(json.dumps({"ok": True, "resultado": resultado, "arquivo": caminho,
-                          "pendencia_na_minuta": pendencia(reg)}, ensure_ascii=False))
+        out = {"ok": True, "resultado": resultado, "arquivo": caminho, "pendencia_na_minuta": pendencia(reg)}
+        if not passou_pela_casa(reg):
+            out["aviso"] = AVISO_SO_TERCEIRO
+        print(json.dumps(out, ensure_ascii=False))
         return 0
     texto = ""
     if a.peca:
@@ -521,8 +661,11 @@ def main(argv=None):
             saida["comando"] = comando_registrar(a.pasta, arquivo)
         print(json.dumps(saida, ensure_ascii=False))
         return 1
-    print(json.dumps({"ok": True, "exige_pesquisa": True, "resultado": reg["resultado"],
-                      "pendencia_na_minuta": pendencia(reg)}, ensure_ascii=False))
+    out = {"ok": True, "exige_pesquisa": True, "resultado": reg["resultado"], "pendencia_na_minuta": pendencia(reg),
+           "passou_pela_casa": passou_pela_casa(reg)}
+    if not out["passou_pela_casa"]:
+        out["aviso"] = AVISO_SO_TERCEIRO
+    print(json.dumps(out, ensure_ascii=False))
     return 0
 
 

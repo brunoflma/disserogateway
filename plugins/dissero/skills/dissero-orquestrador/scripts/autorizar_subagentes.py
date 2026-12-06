@@ -322,12 +322,13 @@ def main(argv=None):
 
 
 
+
     _ant, _ = _ler(alvo)
     if (isinstance(_ant, dict) and _s(_ant.get("session_id")) and _ant["session_id"].strip() == reg["session_id"]
             and isinstance(_ant.get("acrescimos"), list)):
-        leitura = [a for a in _ant["acrescimos"] if isinstance(a, dict) and a.get("uso") == "leitura_em_blocos"]
-        if leitura:
-            reg["acrescimos"] = leitura
+        proprios = [a for a in _ant["acrescimos"] if isinstance(a, dict) and a.get("uso") in USOS_PRESERVADOS]
+        if proprios:
+            reg["acrescimos"] = proprios
     aviso = _aviso_descarte(alvo, reg)
     try:
         _gravar(alvo, reg)
@@ -344,6 +345,11 @@ def main(argv=None):
     return _saida(saida)
 
 
+
+
+USOS_PRESERVADOS = ("leitura_em_blocos", "verificacao_de_citacoes")
+
+
 def _aviso_descarte(alvo, reg):
     'Regravar o aval da MESMA sessão substitui o arquivo e leva os acréscimos junto. Não se'
 
@@ -351,7 +357,7 @@ def _aviso_descarte(alvo, reg):
     d, _ = _ler(alvo)
     if d is None or not soma_acrescimos(d):
         return None
-    comuns = [a for a in d.get("acrescimos") or [] if isinstance(a, dict) and a.get("uso") != "leitura_em_blocos"]
+    comuns = [a for a in d.get("acrescimos") or [] if isinstance(a, dict) and a.get("uso") not in USOS_PRESERVADOS]
     if not comuns:
         return None
     if not (_s(d.get("session_id")) and d["session_id"].strip() == reg["session_id"]):

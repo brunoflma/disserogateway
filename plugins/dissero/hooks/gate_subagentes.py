@@ -50,7 +50,7 @@
 
 
 
-import sys, os, json, re
+import sys, os, json, re, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -135,6 +135,48 @@ def contar_disparos(ledger_path, session_id):
     return n
 
 
+def contar_inicios_por_tipo(ledger_path, session_id):
+    '{agent_type: SubagentStart da sessão} no mesmo ledger, com o mesmo filtro de sessão de `contar_disparos`.'
+
+
+
+
+
+
+    out = {}
+    if not _full_str(ledger_path) or not os.path.exists(ledger_path):
+        return out
+    try:
+        with open(ledger_path, encoding="utf-8", errors="replace") as fh:
+            for linha in fh:
+                linha = linha.strip()
+                if not linha:
+                    continue
+                try:
+                    d = json.loads(linha)
+                except Exception:
+                    continue
+                if not isinstance(d, dict) or d.get("evento") != "SubagentStart":
+                    continue
+                if _full_str(session_id) and _full_str(d.get("session_id")):
+                    if d.get("session_id").strip() != session_id.strip():
+                        continue
+                t = d.get("agent_type")
+                if _full_str(t):
+                    out[t.strip()] = out.get(t.strip(), 0) + 1
+    except Exception:
+        return {}
+    return out
+
+
+def desconto_do_orcamento_proprio(consumo, consumo_verif, inicios):
+    'Quantos disparos da sessão saem do gasto comum: os liberados pelo orçamento próprio (leitura em blocos,'
+
+
+    return (min(sum(consumo.values()), inicios.get(TIPO_LEITOR, 0))
+            + min(sum(consumo_verif.values()), inicios.get(TIPO_VERIFICADOR, 0)))
+
+
 def ler_autorizacao(path, session_id):
     'Autorização VÁLIDA para esta sessão → dict; senão None. Autorização de outra sessão'
 
@@ -171,13 +213,22 @@ def soma_acrescimos(autorizacao):
                if isinstance(a, dict) and _inteiro(a.get("agentes"), 0) > 0)
 
 
-def soma_leitura_bruta(autorizacao):
-    """Todos os acréscimos marcados como leitura, válidos ou não: nenhum deles é orçamento comum."""
+def _soma_bruta_do_uso(autorizacao, uso):
     lista = autorizacao.get("acrescimos") if isinstance(autorizacao, dict) else None
     if not isinstance(lista, list):
         return 0
     return sum(a["agentes"] for a in lista
-               if isinstance(a, dict) and _inteiro(a.get("agentes"), 0) > 0 and a.get("uso") == "leitura_em_blocos")
+               if isinstance(a, dict) and _inteiro(a.get("agentes"), 0) > 0 and a.get("uso") == uso)
+
+
+def soma_leitura_bruta(autorizacao):
+    """Todos os acréscimos marcados como leitura, válidos ou não: nenhum deles é orçamento comum."""
+    return _soma_bruta_do_uso(autorizacao, "leitura_em_blocos")
+
+
+def soma_verificacao_bruta(autorizacao):
+    """Todos os acréscimos marcados como verificação de citações, válidos ou não: nenhum é orçamento comum."""
+    return _soma_bruta_do_uso(autorizacao, USO_VERIFICACAO)
 
 
 def teto(autorizacao):
@@ -217,17 +268,55 @@ CONSUMO_LEITURA = "LEITURA_EM_BLOCOS.jsonl"
 _MARCA_LEITOR = re.compile(r"\A\s*\[Dissero · leitor de documentos (\d+)/(\d+) · ([0-9a-f]{16})\]")
 
 
-def leitura_por_documento(autorizacao):
-    """{documento: agentes autorizados} somando os acréscimos de leitura válidos."""
+def _por_documento(autorizacao, uso):
     lista = autorizacao.get("acrescimos") if isinstance(autorizacao, dict) else None
     out = {}
     if isinstance(lista, list):
         for a in lista:
-            if (isinstance(a, dict) and a.get("uso") == USO_LEITURA and _full_str(a.get("documento"))
+            if (isinstance(a, dict) and a.get("uso") == uso and _full_str(a.get("documento"))
                     and _inteiro(a.get("agentes"), 0) > 0):
                 doc = a["documento"].strip()
                 out[doc] = out.get(doc, 0) + a["agentes"]
     return out
+
+
+def leitura_por_documento(autorizacao):
+    """{documento: agentes autorizados} somando os acréscimos de leitura válidos."""
+    return _por_documento(autorizacao, USO_LEITURA)
+
+
+
+
+
+
+
+
+
+
+
+
+TIPO_VERIFICADOR = "dissero:verificador"
+USO_VERIFICACAO = "verificacao_de_citacoes"
+CONSUMO_VERIFICACAO = "VERIFICACAO_DE_CITACOES.jsonl"
+_MARCA_VERIFICADOR = re.compile(r"\A\s*\[Dissero · verificador · ([0-9a-f]{16}) · (\d+)/(\d+)\]")
+
+
+def verificacao_por_documento(autorizacao):
+    """{documento: verificadores autorizados} somando os acréscimos de verificação válidos."""
+    return _por_documento(autorizacao, USO_VERIFICACAO)
+
+
+def _verificador(evento):
+    """(documento, k, n) quando o Agent é do tipo do verificador do plugin e o pedido começa pela marca; senão None."""
+    entrada = evento.get("tool_input") if isinstance(evento.get("tool_input"), dict) else {}
+    tipo = entrada.get("subagent_type")
+    if not (_full_str(tipo) and tipo.strip() == TIPO_VERIFICADOR):
+        return None
+    prompt = entrada.get("prompt")
+    m = _MARCA_VERIFICADOR.match(prompt) if _full_str(prompt) else None
+    if not m:
+        return None
+    return m.group(1), int(m.group(2)), int(m.group(3))
 
 
 def ler_consumo(path, session_id):
@@ -266,11 +355,15 @@ def _leitor(evento):
     return m.group(3).strip(), int(m.group(1)), int(m.group(2))
 
 
-def _registrar_consumo(path, session_id, documento, k):
+def _registrar_consumo(path, session_id, documento, k, campo="bloco"):
+
+
+
+
     try:
         with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"session_id": session_id, "documento": documento, "bloco": k},
-                                ensure_ascii=False) + "\n")
+            fh.write(json.dumps({"session_id": session_id, "documento": documento, campo: k,
+                                 "ts": int(time.time())}, ensure_ascii=False) + "\n")
     except Exception:
         pass
 
@@ -384,6 +477,18 @@ def conferir_tipo(evento):
             return desligada
     nome = str(tipo).strip()[len(_agentes.PREFIXO):]
     prompt = entrada.get("prompt") if _full_str(entrada.get("prompt")) else ""
+    if cinto == "verificador":
+
+        m = _MARCA_VERIFICADOR.match(prompt)
+        if not m:
+            return ("O pedido ao verificador de citações tem de começar pela marca que o plano da verificação gera, "
+                    "«[Dissero · verificador · <código do texto> · k/N]»; na linha seguinte, «Regras:» com o papel do "
+                    "verificador; depois, o lote. Gere o pedido do lote pelo plano da verificação e despache-o como "
+                    "saiu, sem acrescentar nada.")
+        if not 1 <= int(m.group(2)) <= int(m.group(3)):
+            return ("Na marca do verificador, o lote k vai de 1 ao total N de lotes do plano (k/N). Gere o pedido do "
+                    "lote pelo plano da verificação e despache-o como saiu.")
+        return _forma_do_pedido(cinto, nome, prompt)
 
 
     if cinto != "redator" and _marca_do_agente(nome).match(prompt):
@@ -482,8 +587,19 @@ def _decidir_teto(evento, ledger_path=None, autorizacao_path=None):
         if 1 <= k <= n <= autorizados and consumo.get(doc, 0) < autorizados:
             _registrar_consumo(consumo_path, session_id, doc, k)
             return None
-    limite_comum = limite - (soma_leitura_bruta(autorizacao) if tem_aval else 0)
-    ja = max(0, ja - sum(consumo.values()))
+    por_verif = verificacao_por_documento(autorizacao) if tem_aval else {}
+    consumo_verif_path = _na_raiz(CONSUMO_VERIFICACAO, cwd, session_id)
+    consumo_verif = ler_consumo(consumo_verif_path, session_id)
+    verificador = _verificador(evento)
+    if verificador and por_verif:
+        doc, k, n = verificador
+        autorizados = por_verif.get(doc, 0)
+        if 1 <= k <= n <= autorizados and consumo_verif.get(doc, 0) < autorizados:
+            _registrar_consumo(consumo_verif_path, session_id, doc, k, campo="lote")
+            return None
+    limite_comum = limite - ((soma_leitura_bruta(autorizacao) + soma_verificacao_bruta(autorizacao)) if tem_aval else 0)
+
+    ja = max(0, ja - desconto_do_orcamento_proprio(consumo, consumo_verif, contar_inicios_por_tipo(ledger, session_id)))
     if ja < limite_comum:
         return None
     limite = limite_comum
@@ -498,7 +614,9 @@ def _decidir_teto(evento, ledger_path=None, autorizacao_path=None):
              f"5 a 7 agentes de alto custo e pode esgotar o limite de uso de um plano "
              f"individual: ofereça ao advogado o Conselho light antes do completo.")
     if tem_aval:
-        extra = soma_acrescimos(autorizacao) - soma_leitura_bruta(autorizacao)
+
+        extra = (soma_acrescimos(autorizacao) - soma_leitura_bruta(autorizacao)
+                 - soma_verificacao_bruta(autorizacao))
         composicao = f"{simult} simultâneos × {ondas} onda(s)"
         if extra:
             composicao += f" + {extra} de acréscimo(s)"

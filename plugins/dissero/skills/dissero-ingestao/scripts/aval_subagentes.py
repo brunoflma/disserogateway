@@ -94,6 +94,7 @@ PADRAO_ONDAS = 1
 
 
 
+
 USO_LEITURA = "leitura_em_blocos"
 NOME_CONSUMO_LEITURA = "LEITURA_EM_BLOCOS.jsonl"
 
@@ -119,9 +120,56 @@ def soma_leitura_bruta(d):
     return sum(a["agentes"] for a in lista if isinstance(a, dict) and _int(a.get("agentes")) and a.get("uso") == USO_LEITURA)
 
 
+
+
+
+
+USO_VERIFICACAO = "verificacao_de_citacoes"
+NOME_CONSUMO_VERIFICACAO = "VERIFICACAO_DE_CITACOES.jsonl"
+
+
+def _por_documento(d, uso):
+    out = {}
+    lista = d.get("acrescimos") if isinstance(d, dict) else None
+    if isinstance(lista, list):
+        for a in lista:
+            if (isinstance(a, dict) and a.get("uso") == uso and _s(a.get("documento"))
+                    and _int(a.get("agentes"))):
+                doc = a["documento"].strip()
+                out[doc] = out.get(doc, 0) + a["agentes"]
+    return out
+
+
+def _soma_bruta_do_uso(d, uso):
+    lista = d.get("acrescimos") if isinstance(d, dict) else None
+    if not isinstance(lista, list):
+        return 0
+    return sum(a["agentes"] for a in lista if isinstance(a, dict) and _int(a.get("agentes")) and a.get("uso") == uso)
+
+
+def verificacao_por_documento(d):
+    """{documento: verificadores} dos acréscimos de verificação de citações válidos — gêmeo do gate."""
+    return _por_documento(d, USO_VERIFICACAO)
+
+
+def soma_verificacao_bruta(d):
+    """Todo acréscimo marcado como verificação de citações, válido ou não: nenhum é orçamento comum (gêmeo do gate)."""
+    return _soma_bruta_do_uso(d, USO_VERIFICACAO)
+
+
+def ler_consumo_verificacao(session_id, raiz=None):
+    '{documento: verificadores já liberados pelo gate} desta sessão — gêmeo do `ler_consumo` sobre o'
+
+    return _ler_consumo(NOME_CONSUMO_VERIFICACAO, session_id, raiz)
+
+
 def ler_consumo_leitura(session_id, raiz=None):
     """{documento: leitores já liberados pelo gate} desta sessão — gêmeo do `ler_consumo`."""
-    alvo, _ = _caminho(NOME_CONSUMO_LEITURA, session_id, raiz)
+    return _ler_consumo(NOME_CONSUMO_LEITURA, session_id, raiz)
+
+
+def _ler_consumo(nome, session_id, raiz=None):
+    alvo, _ = _caminho(nome, session_id, raiz)
     out = {}
     try:
         with open(alvo, encoding="utf-8", errors="replace") as fh:
@@ -215,6 +263,47 @@ def contar_disparos(ledger_path, session_id):
     return n
 
 
+
+TIPO_LEITOR = "dissero:leitor-de-documentos"
+TIPO_VERIFICADOR = "dissero:verificador"
+
+
+def contar_inicios_por_tipo(ledger_path, session_id):
+    '{agent_type: SubagentStart da sessão} — gêmeo do `contar_inicios_por_tipo` do gate. O consumo de leitura e de'
+
+    out = {}
+    if not _s(ledger_path) or not os.path.exists(ledger_path):
+        return out
+    try:
+        with open(ledger_path, encoding="utf-8", errors="replace") as fh:
+            for linha in fh:
+                linha = linha.strip()
+                if not linha:
+                    continue
+                try:
+                    d = json.loads(linha)
+                except Exception:
+                    continue
+                if not isinstance(d, dict) or d.get("evento") != "SubagentStart":
+                    continue
+                if _s(session_id) and _s(d.get("session_id")):
+                    if d.get("session_id").strip() != session_id.strip():
+                        continue
+                t = d.get("agent_type")
+                if _s(t):
+                    out[t.strip()] = out.get(t.strip(), 0) + 1
+    except Exception:
+        return {}
+    return out
+
+
+def desconto_do_orcamento_proprio(consumo, consumo_verif, inicios):
+    'Gêmeo do gate: sai do gasto comum o liberado pelo orçamento próprio que de fato iniciou, nunca mais que os'
+
+    return (min(sum(consumo.values()), inicios.get(TIPO_LEITOR, 0))
+            + min(sum(consumo_verif.values()), inicios.get(TIPO_VERIFICADOR, 0)))
+
+
 def _caminho(nome, session_id, raiz, env=""):
     'Onde o arquivo de controle está — na MESMA ordem do gate.'
 
@@ -278,9 +367,13 @@ def _com_o_gasto(teto, det, session_id, raiz):
 
     ledger, origem_ledger = _caminho(NOME_LEDGER, session_id, raiz, env=ENV_LEDGER)
     consumo = ler_consumo_leitura(session_id, raiz)
-    ja = max(0, contar_disparos(ledger, session_id) - sum(consumo.values()))
+    consumo_verif = ler_consumo_verificacao(session_id, raiz)
+    ja = max(0, contar_disparos(ledger, session_id)
+             - desconto_do_orcamento_proprio(consumo, consumo_verif, contar_inicios_por_tipo(ledger, session_id)))
     if consumo:
         det["leitura_consumida"] = consumo
+    if consumo_verif:
+        det["verificacao_consumida"] = consumo_verif
     det["ledger"] = ledger
     det["origem_ledger"] = origem_ledger
     det["ja_disparados"] = ja
@@ -330,7 +423,9 @@ def ler_aval(session_id, raiz=None):
     tortos = [(c, d[c]) for c in ("max_simultaneos", "ondas")
               if c in d and _int(d[c]) is None]
     extra, acr_tortos = soma_acrescimos(d)
-    det["acrescimo_total"] = extra - soma_leitura_bruta(d)
+
+    fora_do_comum = soma_leitura_bruta(d) + soma_verificacao_bruta(d)
+    det["acrescimo_total"] = extra - fora_do_comum
     notas = ["%s %r ignorado: o gate só aceita inteiro > 0" % (c, v) for c, v in tortos]
     if acr_tortos:
         notas.append("acrescimos %r ignorado(s): o gate só soma item com `agentes` inteiro > 0"
@@ -343,4 +438,7 @@ def ler_aval(session_id, raiz=None):
     leitura = leitura_por_documento(d)
     if leitura:
         det["leitura_por_documento"] = leitura
-    return _com_o_gasto(simult * ondas + extra - soma_leitura_bruta(d), det, session_id, raiz)
+    verificacao = verificacao_por_documento(d)
+    if verificacao:
+        det["verificacao_por_documento"] = verificacao
+    return _com_o_gasto(simult * ondas + extra - fora_do_comum, det, session_id, raiz)

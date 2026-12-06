@@ -31,6 +31,7 @@ escolhido, desconhecido ou removido (quem atua por vários: `escritorio_do_caso.
 jurídica sem a escolha do advogado ou, no método completo, com etapa por fazer (`escolha_do_metodo.py`).
 """
 import html
+import json
 import os
 import re
 import sys
@@ -52,6 +53,10 @@ try:
     import escolha_do_metodo
 except Exception:
     escolha_do_metodo = None
+try:
+    import verificacao_citacoes
+except Exception:
+    verificacao_citacoes = None
 
 
 
@@ -133,6 +138,42 @@ def _perfil_do_fragmento(escritorio):
     return None if visao is perfil else visao
 
 
+def _pendencia_da_verificacao(src_docx, texto, ja=()):
+    'As frases da verificação independente das citações para a MINUTA, ou []. A mesma regra do'
+
+
+
+
+
+
+
+
+
+    if verificacao_citacoes is None:
+        return []
+    src_dir = os.path.dirname(os.path.abspath(src_docx))
+    achar = getattr(escolha_do_metodo, "_pasta_do_estado", None) if escolha_do_metodo is not None else None
+    pasta = (achar(src_dir) if achar else None) or src_dir
+    candidatos = [texto]
+    try:
+        candidatos.append(verificacao_citacoes.texto_da_redacao(pasta, os.path.abspath(src_docx)))
+    except Exception:
+        pass
+    escolhido = texto
+    try:
+        with open(os.path.join(pasta, verificacao_citacoes.ARQUIVO), encoding="utf-8") as fh:
+            sha_plano = (json.load(fh) or {}).get("redacao_sha")
+        escolhido = next((t for t in candidatos
+                          if isinstance(t, str) and verificacao_citacoes.sha_texto(t) == sha_plano), texto)
+    except Exception:
+        pass
+    try:
+        pend = verificacao_citacoes.pendencia_para_minuta(pasta, escolhido)
+    except Exception:
+        pend = [verificacao_citacoes.FRASE_SEM_PLANO]
+    return [p for p in pend if not any(p in j for j in ja)]
+
+
 def transform(src_docx, out_docx, identidade="fragmento", driver=None, minuta_pendencias=False,
               escritorio=None):
     perfil_peca, pend_escritorio = None, []
@@ -173,16 +214,21 @@ def transform(src_docx, out_docx, identidade="fragmento", driver=None, minuta_pe
 
 
 
-            _paras = [html.unescape("".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", p)))
-                      for p in re.findall(r"<w:p[ >].*?</w:p>", before, re.S)]
             pend_pesquisa, _parada = escolha_do_metodo.exigir_para_minuta(
-                "\n".join(_paras), os.path.dirname(os.path.abspath(src_docx)))
+                escolha_do_metodo.texto_do_document_xml(before), os.path.dirname(os.path.abspath(src_docx)))
             if _parada:
 
 
 
                 import build_docx
                 build_docx.parar_por_parada(_parada, EXIT_FALTA_ESCOLHA_OU_ETAPA, out_docx)
+        if minuta_pendencias:
+
+
+            _texto_corpo = (escolha_do_metodo.texto_do_document_xml(before) if escolha_do_metodo is not None
+                            else "\n".join(html.unescape("".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", p)))
+                                           for p in re.findall(r"<w:p[ >].*?</w:p>", before, re.S)))
+            pend_pesquisa.extend(_pendencia_da_verificacao(src_docx, _texto_corpo, pend_pesquisa))
 
         core.universal_pass(work, identidade=identidade, perfil=perfil_peca)
 
@@ -286,9 +332,9 @@ def transform(src_docx, out_docx, identidade="fragmento", driver=None, minuta_pe
         if minuta_pendencias:
             print("MINUTA COM PENDÊNCIAS: faixa no corpo e marca gravadas. Não é a peça "
                   "liberada: não passou pela revisão completa e não se protocola como está.")
-            _imprimir_pendencias(realcados_enc, realcados_marc, pend_escritorio)
-            for _frase in pend_pesquisa:
-                print(f"  · {_frase}")
+
+
+            _imprimir_pendencias(realcados_enc, realcados_marc, list(pend_escritorio) + list(pend_pesquisa))
         return same
     finally:
 

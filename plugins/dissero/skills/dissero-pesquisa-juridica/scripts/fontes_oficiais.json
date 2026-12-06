@@ -51,6 +51,15 @@
         "alcance": "www.cnj.jus.br entra inteiro porque, na origem, só a ficha do DataJud o cataloga e o plugin não o usa para conferir teor. Resolução, provimento e portaria do CNJ se conferem em atos.cnj.jus.br, que esta trava não alcança."
       }
     },
+    "retiradas_locais": {
+      "dadosabertos.web.stj.jus.br": {
+        "retira": [
+          "confirmacao_teor"
+        ],
+        "medido_em": "2026-12-05",
+        "por_que": "No host, o Zetema lê os pacotes espelhos-de-acordaos-* (ementa, decisão e tese, sem voto): é descoberta e ementa, nunca inteiro teor. A origem dá confirmação ao host inteiro. O pacote de íntegras do Diário (mesmo host) entra só quando a origem expuser o tipo da evidência por item (acervo_integras) e o adaptador sair da opção desligada."
+      }
+    },
     "nao_traduzido": {
       "automatic_confirmation": "rótulo declarado em fichas do MCP e lido por NENHUM código dele. Traduzi-lo para capacidade que aqui libera a peça seria promover rótulo a garantia."
     },
@@ -168,10 +177,12 @@
       "orgao": "STJ Dados Abertos",
       "capacidades": [
         "busca",
-        "confirmacao_teor",
         "ementa"
       ],
-      "origem": "projetado+local"
+      "origem": "projetado+local",
+      "retiradas_locais": [
+        "confirmacao_teor"
+      ]
     },
     "eproc-consulta.tjsp.jus.br": {
       "orgao": "TJSP",

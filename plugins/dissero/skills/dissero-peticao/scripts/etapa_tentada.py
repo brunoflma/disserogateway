@@ -38,6 +38,8 @@
 
 
 
+
+
 import argparse
 import datetime
 import hashlib
@@ -56,9 +58,17 @@ ETAPAS = (("verificacao", "verificação das citações"), ("visual_law", "forma
           ("lint", "conferência final"), ("conselho", "revisão do Conselho"))
 NOMES = dict(ETAPAS)
 MOTIVOS = ("script_falhou", "sem_subagente", "tempo_esgotado")
+
+
+ETAPAS_COM_SUBAGENTE = ("verificacao", "conselho")
 _FRASE = {"script_falhou": "a etapa foi tentada e o programa dela falhou",
           "sem_subagente": "esta sessão não tem como abrir os revisores do Conselho",
           "tempo_esgotado": "a etapa foi tentada e não terminou no tempo da sessão"}
+
+_FRASE_SEM_SUBAGENTE = {
+    "conselho": "esta sessão não tem como abrir os revisores do Conselho",
+    "verificacao": "esta sessão não tem como abrir o verificador independente das citações, e as "
+                   "citações não foram conferidas na fonte oficial por ele"}
 
 
 class Recusa(Exception):
@@ -130,8 +140,9 @@ def montar_tentativa(etapa, motivo, detalhe=None, codigo_saida=None, agora=None,
     if motivo not in MOTIVOS:
         raise Recusa("--motivo é um de: " + ", ".join(MOTIVOS))
     t = {"motivo": motivo, "em": _agora(agora), "redacao_sha": redacao_sha}
-    if motivo == "sem_subagente" and etapa != "conselho":
-        raise Recusa("sem_subagente só vale para o Conselho: as outras etapas rodam sem revisores")
+    if motivo == "sem_subagente" and etapa not in ETAPAS_COM_SUBAGENTE:
+        raise Recusa("sem_subagente só vale para o Conselho e para a verificação das citações: as outras "
+                     "etapas rodam sem agente")
     t["detalhe"] = _detalhe(detalhe)
     if motivo == "script_falhou":
         try:
@@ -187,7 +198,10 @@ def frase(etapa, t):
     'A pendência em português de advogado. O detalhe fica no arquivo do caso e não vai à minuta:'
 
     nome = NOMES.get(etapa, etapa)
-    return f"{nome} não feita: {_FRASE.get(t.get('motivo'), 'motivo não informado')}"
+    motivo = t.get("motivo")
+    if motivo == "sem_subagente" and etapa in _FRASE_SEM_SUBAGENTE:
+        return f"{nome} não feita: {_FRASE_SEM_SUBAGENTE[etapa]}"
+    return f"{nome} não feita: {_FRASE.get(motivo, 'motivo não informado')}"
 
 
 def main(argv=None):

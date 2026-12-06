@@ -50,6 +50,8 @@
 
 
 
+
+
 from __future__ import annotations
 
 import argparse
@@ -58,7 +60,8 @@ import os
 import sys
 from urllib.parse import urlparse
 
-from achado_contract import FONTES_PADRAO, carregar_json, sha256_texto, texto
+from achado_contract import (FONTES_PADRAO, cadastro_incompleto_para_confirmar, carregar_json,
+                             sha256_texto, texto)
 
 
 VERSOES_ACEITAS = ("dsr.achados.v2", "dsr.achados.v3")
@@ -138,11 +141,54 @@ def _falta_ratificar(achado):
             and not isinstance(v.get("ratificacao"), dict))
 
 
+
+
+
+
+
+
+
+EVIDENCIA_PRIMARIA_POR_NATUREZA = {
+    "julgado": frozenset(("original_pdf", "acervo_integras")),
+    "sumula": frozenset(("edicao_oficial", "original_pdf")),
+    "tema": frozenset(("edicao_oficial", "original_pdf", "acervo_integras")),
+    "norma": frozenset(("texto_compilado", "edicao_oficial")),
+}
+
+EVIDENCIA_PRIMARIA = tuple(sorted(set().union(*EVIDENCIA_PRIMARIA_POR_NATUREZA.values())))
+
+
+def natureza_da_evidencia(achado):
+    'A natureza que decide a base primária: súmula, tema e norma pelo `nature`; todo o resto'
+
+    natureza = texto((achado or {}).get("nature"))
+    return natureza if natureza in ("sumula", "tema", "norma") else "julgado"
+
+
+def base_primaria(achado):
+    """A máquina conferiu este achado num documento que prova o que ele cita."""
+    return base_da_evidencia(achado) in EVIDENCIA_PRIMARIA_POR_NATUREZA[natureza_da_evidencia(achado)]
+
+
+def base_da_evidencia(achado):
+    """O tipo do documento em que a máquina conferiu (o evidence_basis do Zetema), ou ""."""
+    v = achado.get("verification") or {}
+    ev = v.get("evidencia") if isinstance(v.get("evidencia"), dict) else {}
+    sinais = v.get("signals") if isinstance(v.get("signals"), dict) else {}
+    for cand in (v.get("evidence_basis"), ev.get("tipo_documento"), sinais.get("evidence_basis")):
+        if isinstance(cand, str) and cand.strip():
+            return cand.strip()
+    return ""
+
+
 def da_maquina(achado):
     '(fonte, data) da verificação automática que confirmou o teor na fonte, ou None. Sem a data,'
 
+
     v = achado.get("verification") or {}
     if v.get("method") != "automatic" or v.get("result") != "confirmed":
+        return None
+    if not base_primaria(achado):
         return None
     fonte = texto(v.get("final_url")) or texto(achado.get("official_url"))
     em = texto(v.get("checked_at"))
@@ -301,12 +347,80 @@ def _uma_linha(valor, maximo=TRECHO_CURTO):
     return t if len(t) <= maximo else t[:maximo].rstrip() + "…"
 
 
+def _falta_ao_advogado(faltam):
+    import registrar_confirmacao_manual as rcm
+    return "falta " + "; ".join(rcm.FALTA_AO_ADVOGADO.get(c, n) for c, n in faltam)
+
+
+def cadastro_incompleto(dados):
+    '[{id, referencia, faltam, mensagem_ao_advogado}] dos julgados a conferir cujo cadastro, se a'
+
+
+
+    import registrar_confirmacao_manual as rcm
+    itens, _ = _para_conferir(dados)
+    saida = []
+    for achado in itens:
+        faltam = cadastro_incompleto_para_confirmar(achado)
+        if faltam:
+            ident = texto(achado.get("id"))
+            ref = texto(achado.get("reference")) or ident
+            comando = rcm.comando_completar(achado, faltam)
+            o_que = "; ".join(rcm.FALTA_AO_ADVOGADO.get(c, n) for c, n in faltam)
+            saida.append({
+                "id": ident, "referencia": ref, "codigo": "CADASTRO_INCOMPLETO",
+                "faltam": [c for c, _ in faltam],
+                "mensagem_ao_advogado": (
+                    f"{ref}: Falta: {o_que}, no cadastro do julgado. Quem resolve: quem pesquisa "
+                    f"o caso, com a fonte oficial. Como: completar o cadastro antes de abrir a "
+                    f"conferência; aberta assim, a tela deixaria marcar confere, mas o registro "
+                    f"não poderia liberar este julgado."),
+                "para_o_assistente": (
+                    f"{ident}: complete o cadastro pela fonte oficial antes de chamar "
+                    f"`preparar_conferencia` e gere a lista de novo. "
+                    + (f"Comando: {comando}" if comando else
+                       "O que falta está no conteúdo que a tela mostra: grave-o pela fonte "
+                       "oficial pelo fluxo de pesquisa, nunca à mão."))})
+    return saida
+
+
+
+
+_NOMES = {"julgado": ("julgado", "julgados", False), "sumula": ("súmula", "súmulas", True),
+          "tema": ("tema", "temas", False), "norma": ("norma", "normas", True)}
+
+
+def especie(achados):
+    """{um, varios, fem, misto} da espécie dos achados; misturando, «item»/«itens»."""
+    import registrar_confirmacao_manual as rcm
+    tipos = {rcm.tipo_da_tela(a) for a in achados} or {"julgado"}
+    if len(tipos) == 1:
+        um, varios, fem = _NOMES[tipos.pop()]
+        return {"um": um, "varios": varios, "fem": fem, "misto": False}
+    return {"um": "item", "varios": "itens", "fem": False, "misto": True}
+
+
+def contagem(achados):
+    """«3 julgado(s)», «1 súmula(s)» ou «3 itens (2 julgados, 1 súmula)»."""
+    import registrar_confirmacao_manual as rcm
+    e = especie(achados)
+    if not e["misto"]:
+        return f"{len(achados)} {e['um']}(s)"
+    partes = []
+    for tipo in rcm.TIPOS_DA_TELA:
+        k = sum(1 for a in achados if rcm.tipo_da_tela(a) == tipo)
+        if k:
+            partes.append(f"{k} {_NOMES[tipo][0] if k == 1 else _NOMES[tipo][1]}")
+    return f"{len(achados)} itens ({', '.join(partes)})"
+
+
 def montar_lista(dados, fontes=None):
     """(texto para a conversa, lista para gravar) ou (None, None) sem nada a conferir."""
     itens, fora = _para_conferir(dados)
     if not itens:
         return None, None
-    linhas = [f"Julgados a conferir na fonte oficial ({len(itens)}):", ""]
+    e = especie(itens)
+    linhas = [f"{e['varios'].capitalize()} a conferir na fonte oficial ({len(itens)}):", ""]
     registro = []
     for n, achado in enumerate(itens, 1):
         citation = achado.get("citation") or {}
@@ -336,24 +450,37 @@ def montar_lista(dados, fontes=None):
         trecho = _uma_linha(achado.get("syllabus_literal") or achado.get("full_text"))
         linhas.append(f"   Trecho: «{trecho}»" if trecho else
                       "   Trecho: nenhum gravado; copie da tela o trecho que a peça usa.")
+        faltam = cadastro_incompleto_para_confirmar(achado)
+        if faltam:
+            ei = especie([achado])
+            linhas.append(f"   Cadastro incompleto: {_falta_ao_advogado(faltam)}. Complete antes "
+                          f"de abrir a conferência; sem isso, {'esta' if ei['fem'] else 'este'} "
+                          f"{ei['um']} não pode ser {'liberada' if ei['fem'] else 'liberado'}.")
         linhas.append("")
         registro.append({"numero": n, "id": texto(achado.get("id")), "referencia": ref,
                          "official_url": url, "origem": "maquina" if maquina else "pessoa",
-                         "syllabus_sha256": sha256_texto(achado.get("syllabus_literal"))})
-    linhas += MENSAGEM_CONFERENCIA
+                         "syllabus_sha256": sha256_texto(achado.get("syllabus_literal")),
+                         **({"faltam": [c for c, _ in faltam]} if faltam else {})})
+    linhas += mensagem_conferencia(e)
     if fora:
+        ids_dentro = {id(a) for a in itens}
+        de_fora = [a for a in _pendentes(dados) if id(a) not in ids_dentro]
+        ef = especie(de_fora)
         linhas.append("")
-        linhas.append(f"Outros {fora} julgado(s) pendente(s) não estão na minuta e ficaram fora "
-                      f"desta conferência.")
+        linhas.append(f"{'Outras' if ef['fem'] else 'Outros'} {fora} {ef['um']}(s) "
+                      f"pendente(s) não estão na minuta e ficaram fora desta conferência.")
     n_maquina = sum(1 for a in itens if da_maquina(a))
-    cabeca = [f"Falta: conferir na fonte oficial {len(itens)} julgado(s) que sustentam a "
+    cabeca = [f"Falta: conferir na fonte oficial {contagem(itens)} que sustentam a "
               f"minuta. Enquanto a conferência não for encerrada, a peça não é entregue.", ""]
+    deles = "delas" if e["fem"] else "deles"
     if n_maquina:
-        cabeca += [f"{n_maquina} deles a máquina já conferiu na fonte: na tela, vêm marcados como "
-                   f"confere, e basta ratificar (ou desmarcar, se não conferir).", ""]
+        cabeca += [f"{n_maquina} {deles} a máquina já conferiu na fonte: na tela, "
+                   f"{'vêm marcadas' if e['fem'] else 'vêm marcados'} como confere, e basta "
+                   f"ratificar (ou desmarcar, se não conferir).", ""]
     antigos = [a for a in itens if a.get("use_status") == "allowed" and not da_maquina(a)]
     if antigos:
-        cabeca += [f"{len(antigos)} deles já tinha(m) sido conferido(s) pela conversa, pela folha "
+        cabeca += [f"{len(antigos)} {deles} já tinha(m) sido "
+                   f"{'conferida(s)' if e['fem'] else 'conferido(s)'} pela conversa, pela folha "
                    f"ou pelo PDF, que não confirmam mais: só a conferência no Minha banca vale.",
                    ""]
     return "\n".join(cabeca + linhas), {"schema_version": "dsr.conferencia_pendente.v1",
@@ -365,22 +492,32 @@ def montar_lista(dados, fontes=None):
 
 
 
-MENSAGEM_CONFERENCIA = [
-    "Quem resolve: confere qualquer pessoa da banca, entrando com o próprio login no Minha banca; "
-    "o nome de quem conferiu fica gravado, e o responsável pela peça continua sendo o advogado que "
-    "a assina. Encerra o titular da banca ou quem abriu a conferência: só eles veem o botão "
-    "Encerrar e liberar.",
-    "",
-    "Como: vou abrir a conferência e mostrar o endereço. Abra a conferência no Minha banca e "
-    "revise: cada julgado é comparado com a fonte oficial e marcado como confere, não confere (sai "
-    "da peça) ou pendente, com o motivo; os que a máquina já conferiu vêm marcados como confere, "
-    "para ratificar. Enquanto a conferência estiver aberta, dá para mudar tudo. Quando estiver "
-    "tudo certo, o titular da banca ou quem abriu a conferência clica Encerrar e liberar: só o "
-    "encerramento libera a peça. Depois me avise, e eu busco o resultado.",
-    "",
-    "Se algum julgado não confere e você já sabe, pode dizer aqui mesmo, por exemplo \"o 3 não "
-    "confere\", que ele sai da peça. A confirmação, porém, só vale feita no Minha banca.",
-]
+def mensagem_conferencia(e=None):
+    """O fecho da lista, com a espécie dos itens (julgado, súmula, tema, norma ou item)."""
+    e = e or {"um": "julgado", "fem": False}
+    f = e["fem"]
+    return [
+        "Quem resolve: confere qualquer pessoa da banca, entrando com o próprio login no Minha "
+        "banca; o nome de quem conferiu fica gravado, e o responsável pela peça continua sendo o "
+        "advogado que a assina. Encerra o titular da banca ou quem abriu a conferência: só eles "
+        "veem o botão Encerrar e liberar.",
+        "",
+        f"Como: vou abrir a conferência e mostrar o endereço. Abra a conferência no Minha banca e "
+        f"revise: cada {e['um']} é {'comparada' if f else 'comparado'} com a fonte oficial e "
+        f"{'marcada' if f else 'marcado'} como confere, não confere (sai da peça) ou pendente, com "
+        f"o motivo; {'as' if f else 'os'} que a máquina já conferiu vêm "
+        f"{'marcadas' if f else 'marcados'} como confere, para ratificar. Enquanto a conferência "
+        f"estiver aberta, dá para mudar tudo. Quando estiver tudo certo, o titular da banca ou "
+        f"quem abriu a conferência clica Encerrar e liberar: só o encerramento libera a peça. "
+        f"Depois me avise, e eu busco o resultado.",
+        "",
+        f"Se {'alguma' if f else 'algum'} {e['um']} não confere e você já sabe, pode dizer aqui "
+        f"mesmo, por exemplo \"o 3 não confere\", que {'ela' if f else 'ele'} sai da peça. A "
+        f"confirmação, porém, só vale feita no Minha banca.",
+    ]
+
+
+MENSAGEM_CONFERENCIA = mensagem_conferencia()
 
 
 def itens_da_tela(dados):
@@ -399,8 +536,10 @@ def itens_da_tela(dados):
     saida = []
     for achado in itens:
         tipo_ancora, conteudo, sha, _ = rcm.conteudo_da_tela(achado)
-        item = {"id": texto(achado.get("id")), "tipo": "julgado", **conteudo, "sha256": sha,
-                "origem": "pessoa"}
+
+
+        item = {"id": texto(achado.get("id")), "tipo": rcm.tipo_da_tela(achado), **conteudo,
+                "sha256": sha, "origem": "pessoa"}
         maquina = da_maquina(achado)
         if maquina and tipo_ancora == "endereco":
 
@@ -470,9 +609,16 @@ def main():
             json.dump(tela, arquivo, ensure_ascii=False, indent=2)
             arquivo.write("\n")
         total = len(lista["itens"])
-        print(json.dumps({"ok": True, "total": total, "fora_da_peca": lista["fora_da_peca"],
+        incompletos = cadastro_incompleto(dados)
+        antes = ""
+        if incompletos:
+            antes = (f"ANTES de abrir a conferência: {len(incompletos)} julgado(s) têm o cadastro "
+                     f"incompleto (`cadastro_incompleto`). Complete cada um pelo comando indicado "
+                     f"em `para_o_assistente`, com a fonte oficial, e gere esta lista de novo; só "
+                     f"então siga. ")
+        out = {"ok": True, "total": total, "fora_da_peca": lista["fora_da_peca"],
                           "saida": args.saida, "tela": tela_path, "texto_conversa": conversa,
-                          "proximo_passo": (
+                          "proximo_passo": antes + (
                               "Mostre `texto_conversa` como está. Depois chame "
                               "`preparar_conferencia` do conector dissero com os itens de "
                               f"{os.path.basename(tela_path)} (e o responsável, se houver) e "
@@ -485,8 +631,13 @@ def main():
                               "<envelope.json> -o achados.json`. Veto dito na conversa: "
                               "`--lista` com `--nao-confere` (e `--quem-conferiu` se não foi o "
                               "advogado); confirmação por ali não é gravada."),
-                          "resumo": f"{total} julgado(s) a conferir: mostre `texto_conversa` "
-                                    f"ao advogado como está"}, ensure_ascii=False))
+                          "resumo": f"{contagem(_para_conferir(dados)[0])} a conferir: mostre "
+                                    f"`texto_conversa` ao advogado como está"}
+        if incompletos:
+            out["cadastro_incompleto"] = incompletos
+            out["resumo"] += (f"; {len(incompletos)} com cadastro incompleto, a completar antes "
+                              f"de abrir a conferência")
+        print(json.dumps(out, ensure_ascii=False))
         return 0
 
     texto_folha, total = montar(dados, args.tudo, args.ator, fontes)

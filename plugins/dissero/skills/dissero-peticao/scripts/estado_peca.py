@@ -101,6 +101,14 @@ try:
 except Exception:
     aprovacao_na_conversa = None
 try:
+    import verificacao_citacoes
+except Exception:
+    verificacao_citacoes = None
+try:
+    import etapa_tentada
+except Exception:
+    etapa_tentada = None
+try:
     import situacao_julgados
 except Exception as _erro_situacao:
     situacao_julgados = None
@@ -1992,11 +2000,14 @@ def cmd_anexo(args):
 
 FASES_COM_ARQUIVO = ("prazo", "estrategia", "adversarial", "mapa", "redacao", "verificacao",
                      "visual_law", "lint")
-_EXT_ARQUIVO = re.compile(r"^\S+\.(?:md|docx|json|txt|pdf|html|jsonl)$", re.I)
+
+
+
+_EXT_ARQUIVO = re.compile(r"^[^;\r\n]*[^\s;]\.(?:md|docx|json|txt|pdf|html|jsonl)$", re.I)
 
 
 def _parece_arquivo(artefato):
-    return bool(_EXT_ARQUIVO.match(artefato or ""))
+    return bool(_EXT_ARQUIVO.match((artefato or "").strip()))
 _CHAVES_PRAZO = ("vencimento_legal", "data_alvo_D2", "urgente")
 
 
@@ -2274,6 +2285,156 @@ def _coerencia_pedidos(st, texto):
     return res, avisos
 
 
+
+
+
+
+
+
+_LIBERA_CITACOES = ("ok", "sem_citacoes")
+_SEM_MODULO_CITACOES = (
+    "VERIFICAÇÃO DAS CITAÇÕES: o verificador independente das citações não está nesta cópia do plugin "
+    "(verificacao_citacoes.py ausente), e a fase não conclui sem ele: é etapa do método. Atualize a "
+    "cópia do plugin; sem como rodar a etapa, registre-a como tentada (`etapa_tentada.py registrar "
+    "--etapa verificacao --motivo script_falhou ...`), e a minuta sai com a pendência.")
+
+
+def _artefato_da_redacao(st):
+    red = (st.get("fases") or {}).get("redacao") or {}
+    return red.get("artefato").strip() if _full_str(red.get("artefato")) else ""
+
+
+def _texto_da_redacao(state_path, st):
+    'O texto da redação registrada, ou None quando não há como lê-lo. O artefato é um arquivo'
+
+
+
+
+
+
+
+    art = _artefato_da_redacao(st)
+    if verificacao_citacoes is not None:
+        return verificacao_citacoes.ler_redacao(art, os.path.dirname(os.path.abspath(state_path))) if art else None
+    partes = [a.strip() for a in art.split(";") if a.strip()] if art else []
+    if not partes or not all(_parece_arquivo(a) for a in partes):
+        return None
+    textos = [_texto_da_peca(_arquivo_do_artefato(state_path, a)) for a in partes]
+    if any(t is None for t in textos):
+        return None
+    return "\n\n".join(textos)
+
+
+def _resumo_citacoes(sit):
+    """O resumo gravado na fase: estado, rodada e a contagem por veredito (da tabela)."""
+    contagem = {}
+    for linha in sit.get("tabela") or []:
+        v = linha.get("veredito")
+        if v:
+            contagem[v] = contagem.get(v, 0) + 1
+    return {"estado": sit.get("estado"), "rodada": sit.get("rodada"), "contagem": contagem}
+
+
+def _situacao_citacoes(state_path, st):
+    '(situação | None, motivos). Situação None: o módulo não está na cópia (motivo único).'
+
+
+    if verificacao_citacoes is None:
+        return None, [_SEM_MODULO_CITACOES]
+    pasta = os.path.dirname(os.path.abspath(state_path))
+    texto = _texto_da_redacao(state_path, st)
+    sit = verificacao_citacoes.situacao(pasta, texto)
+    if texto is None:
+
+
+        sit = dict(sit, estado="texto_ilegivel", bloqueios=[verificacao_citacoes.FRASE_TEXTO_ILEGIVEL],
+                   pendencias=[verificacao_citacoes.FRASE_SEM_PLANO])
+    if sit.get("estado") in _LIBERA_CITACOES:
+        return sit, []
+    motivos = [f"VERIFICAÇÃO DAS CITAÇÕES: {b}" for b in sit.get("bloqueios") or []]
+    estado = sit.get("estado")
+    if texto is None:
+        partes = [a.strip() for a in _artefato_da_redacao(st).split(";") if a.strip()]
+        if partes and all(os.path.splitext(a)[1].lower() in (".md", ".txt", ".docx") for a in partes):
+
+            motivos.append(
+                "VERIFICAÇÃO DAS CITAÇÕES: o arquivo da redação registrado («" + "; ".join(partes) + "») não "
+                "existe ou não abre (o .docx corrompido, o texto fora de UTF-8): confira o arquivo, salve-o de "
+                "novo e registre a redação com ele.")
+        else:
+            motivos.append(
+                "VERIFICAÇÃO DAS CITAÇÕES: registre a redação como arquivo (.md, .txt ou .docx, ou os capítulos "
+                "separados por «;») para a verificação conferir o texto da peça.")
+    elif estado in ("sem_plano", "texto_mudou"):
+        motivos.append(
+            "VERIFICAÇÃO DAS CITAÇÕES: Para o assistente (não repita ao advogado): planeje a verificação sobre a redação de agora "
+            "(`verificacao_citacoes.py planejar --pasta \"<pasta do PECA_STATE>\" --texto \"<redação>\" "
+            "--session-id <sessão>`), abra um verificador por lote com o pedido que ele imprime e registre "
+            "cada devolução (`verificacao_citacoes.py registrar`); depois avance a fase de novo.")
+    elif estado == "incompleta":
+        motivos.append(
+            "VERIFICAÇÃO DAS CITAÇÕES: Para o assistente (não repita ao advogado): há lote sem devolução registrada, ou "
+            "citação cuja devolução foi recusada (o motivo está na tabela: `verificacao_citacoes.py tabela`); abra o "
+            "verificador do lote (`verificacao_citacoes.py pedido --lote k`, que no lote já registrado sai só com a "
+            "citação pendente) e registre a devolução antes de avançar.")
+    else:
+        motivos.append(
+            "VERIFICAÇÃO DAS CITAÇÕES: Para o assistente (não repita ao advogado): tire da peça ou corrija as citações apontadas (a correção do "
+            "verificador está na tabela: `verificacao_citacoes.py tabela`) e planeje a verificação da "
+            "redação corrigida; a fonte que não respondeu se verifica de novo no mesmo lote. Sem como "
+            "rodar o verificador (sessão sem a ferramenta de subagente), registre a etapa como tentada "
+            "(`etapa_tentada.py registrar --etapa verificacao --motivo sem_subagente`).")
+    return sit, motivos
+
+
+def _tentativa_da_verificacao(state_path, st):
+    'A tentativa registrada da verificação, válida só sobre a redação registrada E ainda igual'
+
+    if etapa_tentada is None:
+        return None
+    pasta = os.path.dirname(os.path.abspath(state_path))
+    t = etapa_tentada.tentativa(pasta, "verificacao")
+    if not t or t.get("redacao_sha") != etapa_tentada.sha_da_redacao(st):
+        return None
+    red = (st.get("fases") or {}).get("redacao") or {}
+    sha = red.get("artefato_sha256")
+    art = red.get("artefato").strip() if _full_str(red.get("artefato")) else ""
+    if sha and _parece_arquivo(art):
+        cam = _arquivo_do_artefato(state_path, art)
+        if not os.path.isfile(cam) or _sha256_arquivo(cam) != sha:
+            return None
+    return t
+
+
+def _citacoes_da_peca_entregue(st, args):
+    'Motivos da porta de entrega quando a peça que SAI (o `--docx` dado ou a peça do registro)'
+
+
+
+    if verificacao_citacoes is None:
+        return []
+    alvo = getattr(args, "docx", None)
+    if not _full_str(alvo):
+        alvo, _recusa = _peca_do_estado(st)
+    if not alvo or not os.path.isfile(alvo):
+        return []
+    pasta = os.path.dirname(os.path.abspath(args.state))
+    texto = verificacao_citacoes.ler_redacao(os.path.abspath(alvo), pasta)
+    if texto is None:
+        return ["VERIFICAÇÃO DAS CITAÇÕES: o texto da peça entregue («%s») não pôde ser lido, e não há como "
+                "conferir que as citações dela são as verificadas" % os.path.basename(alvo)]
+    frases = verificacao_citacoes.citacoes_sem_confirmacao(pasta, texto)
+    if not frases:
+        return []
+
+
+    return ([f"VERIFICAÇÃO DAS CITAÇÕES: {f}" for f in frases]
+            + ["VERIFICAÇÃO DAS CITAÇÕES: a citação apontada precisa voltar à redação e passar pela verificação "
+               "independente, ou sair da peça; depois, o .docx é gerado de novo. Para o assistente (não repita "
+               "ao advogado): leve a citação à redação registrada e planeje a verificação dela "
+               "(`verificacao_citacoes.py planejar`), ou tire-a da peça e gere o .docx de novo."])
+
+
 _EXT_MAPA = (".md", ".markdown", ".txt")
 
 
@@ -2402,8 +2563,17 @@ def cmd_avancar(args):
             outra = _versao_julgada(st, args.artefato.strip(), (_st_canon or {}).get("arquivo_canonico"))
             if outra:
                 novo_status, motivos = "bloqueada", outra
+    resumo_citacoes = None
     if F == "verificacao":
         st["pendencias_jurisprudencia"] = list(ev.get("pendencias_jurisprudencia", []))
+
+
+
+        _sit_cit, _mot_cit = _situacao_citacoes(args.state, st)
+        resumo_citacoes = _resumo_citacoes(_sit_cit) if _sit_cit is not None else {"estado": "sem_modulo"}
+        if _mot_cit:
+            novo_status = "bloqueada"
+            motivos = list(motivos) + _mot_cit
     reg = st["fases"].setdefault(F, {})
     reg["status"] = novo_status
     reg["artefato"] = args.artefato.strip()
@@ -2427,6 +2597,9 @@ def cmd_avancar(args):
     reg.pop("aprovacao", None)
     reg.pop("aprovacao_conversa", None)
     reg.pop("coerencia_pedidos", None)
+    reg.pop("citacoes", None)
+    if resumo_citacoes is not None:
+        reg["citacoes"] = resumo_citacoes
     if novo_status == "concluida":
         st["fase_atual"] = F
         avisos += avisos_mapa
@@ -2443,10 +2616,7 @@ def cmd_avancar(args):
             avisos.append(_frase_aprovacao(F, apr))
 
         if F == "verificacao":
-            red = st["fases"].get("redacao") or {}
-            art_red = red.get("artefato") if _full_str(red.get("artefato")) else ""
-            texto = (_texto_da_peca(_arquivo_do_artefato(args.state, art_red.strip()))
-                     if _parece_arquivo(art_red.strip()) else None)
+            texto = _texto_da_redacao(args.state, st)
             reg["coerencia_pedidos"], avisos_e8 = _coerencia_pedidos(st, texto)
             avisos += avisos_e8
 
@@ -3383,6 +3553,34 @@ def _conferir_entrega(st, args):
 
 
 
+    _ver_reg = st["fases"].get("verificacao") or {}
+    if (isinstance(_ver_reg, dict) and _ver_reg.get("status") == "concluida"
+            and not isinstance(_ver_reg.get("citacoes"), dict)):
+        avisos_entrega.append(
+            "VERIFICAÇÃO DAS CITAÇÕES não consta desta peça: a fase de verificação foi concluída antes da "
+            "verificação independente das citações na fonte oficial; confira as citações antes do protocolo")
+    elif (isinstance(_ver_reg, dict) and _ver_reg.get("status") == "concluida"
+            and _full_str(getattr(args, "state", None))):
+        _sit_cit, _mot_cit = _situacao_citacoes(args.state, st)
+        if _mot_cit:
+            _t_ver = _tentativa_da_verificacao(args.state, st)
+            if _t_ver is not None:
+                avisos_entrega.append(
+                    "VERIFICAÇÃO DAS CITAÇÕES não concluída, registrada como tentada sobre esta redação ("
+                    + etapa_tentada.frase("verificacao", _t_ver)
+                    + "): confira as citações na fonte oficial antes do protocolo")
+            else:
+                motivos.extend(_mot_cit)
+        else:
+            motivos.extend(_citacoes_da_peca_entregue(st, args))
+
+
+
+
+
+
+
+
 
     if caso_raiz is not None:
         amb = {"efemero": False}
@@ -3551,7 +3749,8 @@ TERCEIRA_VIA_O_QUE = (
     "A peça ainda não está liberada. A minuta com pendências sai pelo caminho que o advogado "
     "escolheu no começo: na minuta rápida, sai agora, com a marca permanente de minuta, os trechos "
     "em aberto realçados e a lista do que falta; no método completo, primeiro se faz ou se tenta a "
-    "etapa que falta, e a minuta sai em seguida. A revisão e o protocolo continuam com ele.")
+    "etapa que falta, e, restando pendência, ele decide antes se a minuta sai agora com elas. A "
+    "revisão e o protocolo continuam com ele.")
 ESCOLHA_DO_METODO = os.path.join(AQUI, "escolha_do_metodo.py")
 
 

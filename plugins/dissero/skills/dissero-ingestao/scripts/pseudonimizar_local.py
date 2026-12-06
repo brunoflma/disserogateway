@@ -89,9 +89,20 @@ PIS_RX = re.compile(r"(?<!\d)\d{3}" + _SEP + r"\d{5}" + _SEP + r"\d{2}" + _SEP_D
 
 
 
+
+
 OAB_RX = re.compile(
-    r"\bOAB(?:\s*[/\-]\s*|\s+)(?:[A-Z]{2}\s*)?(?:\d{1,3}(?:\.\d{3})+|\d{3,8})(?:\s*[-/]\s*[A-Z])?\b",
+    r"\bOAB(?:\s*[/\-]\s*|\s+)(?:[A-Z]{2}\b\s*)?(?:,?\s*(?:sob\s+(?:o\s+)?)?n\s*[º°o.]\s*\.?\s*(?:de\s+)?)?"
+    r"(?:\d{1,3}(?:\.\d{3})+|\d{3,8})(?:\s*[-/]\s*[A-Z])?\b",
     re.I)
+
+
+
+_CONSELHOS = r"CRC|CRM|CREA|CRO|CRP|CRF|CRMV|CRN|CRA|CAU|COREN|CREFITO|CRESS|CRBIO|CRQ"
+REGISTRO_PROF_RX = re.compile(
+    r"\b(?:" + _CONSELHOS + r")(?:\s*[/\-]\s*[A-Z]{2}\b)?\s*(?:,?\s*(?:sob\s+(?:o\s+)?)?n\s*[º°o.]\s*\.?\s*)?"
+    r"(?P<v>(?:\d?[A-Z]{2})?\d{1,3}(?:\.\d{3})+(?:\s*/\s*[A-Z](?:-\d)?)?|(?:\d?[A-Z]{2})?\d{3,9}(?:\s*/\s*[A-Z](?:-\d)?)?)"
+    r"(?![\w.])")
 
 
 
@@ -108,16 +119,46 @@ CEP_ANCORADO_RX = re.compile(r"\bCEP\b\.?[:\s]*(?P<v>\d{5}\.?\d{3})(?![\d\-])", 
 RG_RX = re.compile(
     r"\b(?:RG|R\.G\.|identidade|carteira\s+de\s+identidade|c[eé]dula\s+de\s+identidade)\b\.?"
     r"\s*(?:n[º°.o]?\s*)?[:\s]*(?P<v>\d{1,2}\.?\d{3}\.?\d{3}-?[\dXx])(?![\dXx])", re.I)
+
+
+
 CONTA_RX = re.compile(
-    r"\b(?:ag(?:[eê]ncia)?\.?|conta(?:[\s-]+corrente)?|c/c|c\.c\.|cc)\b\.?\s*(?:n[º°.o]?\s*)?[:\s]*"
-    r"(?P<v>(?!(?:19|20)\d{2}\b)\d{3,12}(?:-[\dXx])?)(?![\d\-])", re.I)
+    r"(?<![\w/])(?:ag(?:[eê]ncia)?\.?|conta(?:[\s-]+(?:corrente|poupan[çc]a|sal[áa]rio))?|c/c|c\.c\.|cc)"
+    r"(?![\w/])\.?\s*(?:n\s*[º°o.]\s*\.?\s*)?[:\s]*"
+    r"(?P<v>(?!(?:19|20)\d{2}\b)(?:\d{1,3}(?:\.\d{3})+|\d{3,12})(?:-[\dXx])?)(?![\d\-]|\.\d|\s*/\s*[A-Z]{2}\b)",
+    re.I)
+
+
+_CC_COMBINADO_ANTES = re.compile(r"(?:\barts?\b\.?|\bartigos?\b|§|\binc(?:iso)?s?\b\.?)[^\n]{0,30}$", re.I)
+_DIPLOMA_DEPOIS = re.compile(
+    r"^\s*(?:,\s*)?(?:d[oa]s?\s+)?(?:(?:CPC|CC|CLT|CF|CP|CPP|CTN|CDC|ECA|LINDB|Lei|Decreto|Regimento|Estatuto)\b"
+    r"|C[óo]digo|Constitui)", re.I)
+
+
+def _conta_ok(texto, m):
+    ancora = texto[m.start():m.start("v")].strip().lower()
+    if ancora.startswith(("c/c", "c.c.", "cc")):
+        if _CC_COMBINADO_ANTES.search(texto[max(0, m.start() - 30):m.start()]):
+            return False
+    return not _DIPLOMA_DEPOIS.match(texto[m.end():m.end() + 30])
 DATA_NASC_RX = re.compile(
     r"\b(?:nascid[oa]\s+em|data\s+de\s+nascimento|nascimento|nasc\.?)\b[:\s]*(?P<v>\d{2}/\d{2}/\d{4})\b", re.I)
+_NUM_IMOVEL = r"(?:\d{1,3}(?:\.\d{3})+|\d+)[A-Za-z]?(?![\d])"
+
+_PREFIXO_BAIRRO = (r"Jardim|Jd\.|Vila|Vl\.|[Bb]airro|Parque|Pq\.|Distrito|Centro|Conjunto|Residencial|Ch[áa]caras?|"
+                   r"Cidade|Setor|Loteamento|Recanto|N[úu]cleo|Condom[íi]nio|Sítio|Polo|Zona|Alto|Jardins")
 ENDERECO_RX = re.compile(
     r"\b(?P<v>(?:Rua|R\.|Avenida|Av\.|Travessa|Tv\.|Alameda|Al\.|Pra[çc]a|P[çc]a\.|Rodovia|Rod\.|Estrada|Estr\.|"
     r"Largo|Quadra|Q\.|Lote|Sítio|S[íi]tio|Fazenda)\s+[^\n,;]{2,60}?"
-    r"(?:,\s*(?:n[º°.o]?\s*)?\d+[A-Za-z]?|\s+n[º°.o]\s*\d+[A-Za-z]?|\s+s/n\b)"
-    r"(?:,\s*(?:apto?\.?|apartamento|sala|bloco|casa|lote|quadra|km|conj\.?|conjunto)\s*[^\n,;]{1,25})?"
+
+    r"(?:,\s*km\s*\d+(?:[.,]\d+)?)?"
+
+    r"(?:,\s*(?:n[º°.o]?\s*)?" + _NUM_IMOVEL + r"|\s+n[º°.o]\s*" + _NUM_IMOVEL + r"|\s+s/n\b)"
+    r"(?:,\s*(?i:apto?\.?|apartamento|sala|salas|bloco|casa|lote|quadra|km|conj\.?|conjunto|galp[ãa]o|"
+    r"loja|box|andar|\d{1,3}\s*[º°o]\s*andar|edif[íi]cio|torre|unidade|fundos|sobreloja)(?![\wÀ-ÿ])"
+    r"\s*[^\n,;]{0,25}){0,2}"
+
+    r"(?:,\s*(?:" + _PREFIXO_BAIRRO + r")(?:\s+[^\n,;.]{1,40})?(?=\s*[,;.\n]|\s*$))?"
 
 
     r"(?:(?:,\s*[A-ZÀ-Ý][^\n,;]{1,40}){1,3}(?=\s*,?\s*CEP\b))?)")
@@ -138,14 +179,15 @@ PADROES = (
     ("CEP", CEP_ANCORADO_RX, 0.9, None),
     ("TELEFONE", TELEFONE_RX, 0.85, _telefone_ok),
     ("RG", RG_RX, 0.85, None),
-    ("CONTA", CONTA_RX, 0.8, None),
+    ("CONTA", CONTA_RX, 0.8, _conta_ok),
     ("DATA_NASC", DATA_NASC_RX, 0.85, None),
     ("ENDERECO", ENDERECO_RX, 0.8, None),
+    ("REGISTRO", REGISTRO_PROF_RX, 0.85, None),
 )
 
 
 TIPOS = ("CPF", "CNPJ", "PIS", "CNJ", "OAB", "PESSOA", "LOCAL",
-         "EMAIL", "TELEFONE", "CEP", "RG", "ENDERECO", "CONTA", "DATA_NASC")
+         "EMAIL", "TELEFONE", "CEP", "RG", "ENDERECO", "CONTA", "DATA_NASC", "REGISTRO")
 ESTRATEGIAS = ("marcador", "parcial", "total")
 
 
@@ -307,15 +349,23 @@ NAO_COBERTO = (
     "nome de pessoa que NUNCA aparece qualificado nem rotulado como parte ou testemunha (o vizinho "
     "citado de passagem num depoimento): sem ocorrência marcada em --ner-json, nem o nome na lista "
     "de partes (--partes), ele fica inteiro no texto. Nome qualificado ou rotulado é achado pela heurística embarcada e propagado por busca exata; "
-    "variante que o OCR corrompeu de outro jeito não é alcançada pela propagação",
+    "variante que o OCR corrompeu de outro jeito não é alcançada pela propagação. A auditoria o conta como nome a "
+    "revisar (em caixa de título ou em caixa alta) e o MD de revisão o lista com a linha, mas não o mascara",
+    "prenome ou apelido solto ('Helena', 'a Sra. Marlene') de quem NÃO teve o nome completo mascarado no mesmo "
+    "documento, e prenome comum a duas pessoas mascaradas (ambíguo): só a variante de um nome já mascarado é "
+    "propagada; não há detecção de prenome sem âncora",
+    "número de protocolo administrativo, de contrato, de matrícula ou de benefício sem âncora própria: sequência "
+    "nua não se distingue de outro número (o padrão CNJ e os identificadores com dígito verificador são a exceção)",
     "nome de magistrado, promotor, defensor e advogado, e razão social de pessoa jurídica: ficam "
     "de propósito, por decisão do advogado — só partes e testemunhas viram [PESSOA_n]",
     "nome de perito e de servidor da justiça depois do cargo separado do nome ('Perito: Fulano', "
     "'o perito Fulano'): fica no texto, por decisão do advogado — quem atua no processo fica, quem "
     "é parte vira código. Colado ao cargo, sem dois-pontos, e seguido de qualificação de parte "
-    "('Perito FULANO, brasileiro'), o nome vira [PESSOA_n]",
+    "('Perito FULANO, brasileiro'), o nome vira [PESSOA_n]. Profissional que assina documento juntado, com o "
+    "registro do conselho logo depois do nome ('a contadora FULANA, CRC/SP nº …'), também vira [PESSOA_n], e o "
+    "registro, [REGISTRO_n]",
     "cidade e topônimo, salvo ocorrência LOCAL marcada em --ner-json com --mascarar-locais",
-    "RG, conta bancária e data de nascimento SEM palavra-âncora (RG, identidade, agência, conta, "
+    "RG, conta bancária e data de nascimento SEM palavra-âncora (RG, identidade, agência, conta, c/c, "
     "nascido em): o número nu não se distingue de outro número",
     "telefone sem DDD entre parênteses e sem palavra-âncora (tel., celular, fone, contato)",
     "endereço sem logradouro reconhecível (Rua, Av., Travessa…) seguido de número ou s/n",
@@ -326,7 +376,11 @@ NAO_COBERTO = (
     "candidato FRACO (dígito inválido, nome por heurística ou ocorrência marcada) que caia dentro de zona "
     "protegida — citação de norma, dispositivo legal ou nome de tribunal: ele é preservado "
     "de propósito, e sai listado em `suprimidos_por_zona`. Identificador determinístico "
-    "com dígito conferido NUNCA é suprimido por zona",
+    "com dígito conferido NUNCA é suprimido por zona, com UMA exceção: o número no padrão do CNJ de JULGADO CITADO "
+    "(classe colada ou antes do número, tribunal na referência, relator, órgão ou data de julgamento logo depois) "
+    "fica em claro, porque não é dado pessoal e é o que o verificador confere, e sai em `suprimidos_por_zona` com "
+    "a zona `julgado_citado`. O número do próprio processo ('autos nº', 'processo nº', 'Origem:', linha de partes) "
+    "e o número solto, sem sinal nenhum, continuam mascarados",
     "assinatura manuscrita, carimbo e conteúdo em imagem: o que o OCR não transformou em texto "
     "não existe para esta camada",
 )
@@ -344,6 +398,116 @@ def _formatado(valor, minimo=MINIMO_SEPARADORES):
 
 def _mascara_digito_invalido():
     return os.environ.get(ENV_DIGITO_INVALIDO, "").strip().lower() not in ("1", "true", "sim")
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+_SIGLAS_CLASSE_JULGADO = (r"AgInt|AgRg|Ag-AIRR|Ag-RR|ED-AIRR|ED-RR|Emb-ED-RR|Emb-RR|E-ED-RR|E-RR|EDcl|EAREsp|"
+                          r"EREsp|AREsp|REsp|RMS|RHC|ARE|RE|ADI|ADC|ADO|ADPF|HC|MS|AIRR|RRAg|RR|ROT|RO|IRDR|"
+                          r"IAC|IRR|Rcl|AI|Ap|ApCiv|ApCrim|AC|AgI|EDiv|CC|PUIL|RORSum|ROT|RecOrd")
+_EXTENSO_CLASSE_JULGADO = (r"Apela[çc][ãa]o(?:\s+C[íi]vel|\s+Criminal)?|Agravo(?:\s+de\s+Instrumento|\s+Interno|"
+                           r"\s+Regimental|\s+em\s+Recurso\s+(?:Especial|Extraordin[áa]rio))?|Recurso\s+"
+                           r"(?:Especial|Extraordin[áa]rio|Ordin[áa]rio(?:\s+Trabalhista)?|de\s+Revista|em\s+"
+                           r"Mandado\s+de\s+Seguran[çc]a|em\s+Habeas\s+Corpus|Inominado)|Embargos(?:\s+de\s+"
+                           r"(?:Declara[çc][ãa]o|Diverg[êe]ncia))?|Habeas\s+Corpus|Mandado\s+de\s+Seguran[çc]a|"
+                           r"Reclama[çc][ãa]o|Conflito\s+de\s+Compet[êe]ncia")
+_RX_CLASSE_COLADA = re.compile(r"(?<![\w-])(?:TST\s?-\s?)?(?:" + _SIGLAS_CLASSE_JULGADO + r")\s?-\s?$")
+_RX_CLASSE_ANTES = re.compile(
+    r"(?<![\w-])(?:(?:" + _SIGLAS_CLASSE_JULGADO + r")(?![\w])|(?i:" + _EXTENSO_CLASSE_JULGADO + r"))"
+    r"(?:\s+(?i:n[oa]s?)\s+(?:(?:" + _SIGLAS_CLASSE_JULGADO + r")(?![\w])|(?i:" + _EXTENSO_CLASSE_JULGADO + r")))*"
+    r"\s*(?:[:\-–]\s*)?(?:n\s*\.?\s*[º°o]?\s*\.?\s*)?$")
+_RX_PROPRIO_ANTES = re.compile(
+    r"(?i:(?:\ba[çc][ãa]o|\bfeito|\b(?:presentes|destes|nestes|estes|dos)\s+autos|\bautos|\bprocesso(?:\s+de\s+"
+    r"origem)?|\bproc\.|\borigem|\btrata-se\s+d[oa]s?(?:\s+presente)?)"
+    r"[*_\s]*:?[*_\s]*(?:(?:d[oa]s?|n[oa]s?)\s+)?(?:(?:" + _EXTENSO_CLASSE_JULGADO + r")\s*)?"
+    r"(?:n\s*\.?\s*[º°o]?\s*\.?\s*)?[:\s]*)$")
+
+
+
+_RX_PROPRIO_NA_LINHA = re.compile(
+    r"(?i:\b(?:nestes|destes|presentes|estes)\s+autos\b|\b(?:neste|deste|este|presente)\s+(?:feito|processo)\b"
+    r"|\b(?:[oa]|n[oa]|d[oa]|n?est[ea])\s+presente\s+(?:" + _EXTENSO_CLASSE_JULGADO
+    + r"|recurso|feito|processo|a[çc][ãa]o|writ|impetra[çc][ãa]o)"
+    r"|\bcontra\s+(?:o\s+|a\s+)?(?:v\.\s*)?(?:ac[óo]rd[ãa]o|decis[ãa]o|senten[çc]a)\b"
+    r"|\bac[óo]rd[ãa]o\s+(?:recorrido|impugnado|atacado|coator|combatido|guerreado|embargado)\b"
+    r"|\bdecis[ãa]o\s+(?:recorrida|agravada|impugnada|atacada|combatida|embargada)\b|\bato\s+coator\b)")
+_PARTES_LINHA = (r"apelante|apelad[oa]|agravante|agravad[oa]|recorrente|recorrid[oa]|embargante|embargad[oa]|"
+                 r"impetrante|impetrad[oa]|autor[a]?|r[ée]u|r[ée]|requerente|requerid[oa]|exequente|executad[oa]|"
+                 r"reclamante|reclamad[oa]|paciente|suscitante|suscitad[oa]|interessad[oa]")
+_RX_LINHA_DE_PARTE_CNJ = re.compile(r"(?i:\b(?:" + _PARTES_LINHA + r")s?)(?:\s*\([^)]{0,6}\))?\s*:")
+_RX_RELATOR_CNJ = re.compile(
+    r"\bRel(?:\.|ator|atora)\s*(?:p/\s*(?:o\s+)?ac[óo]rd[ãa]o\s*)?[:,]?\s*(?:(?:a|o)\s+)?"
+    r"(?:Min(?:\.|istr[oa])|Des(?:\.|embargador[a]?)|Ju[ií]z[a]?(?:\s+Convocad[oa])?|Cons(?:\.|elheir[oa]))?\s*"
+    r"[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÀ-ÿ'\-]+")
+_RX_ORGAO_CNJ = re.compile(
+    r"\b(?:(?:Primeira|Segunda|Terceira|Quarta|Quinta|Sexta|S[ée]tima|Oitava|Nona|D[ée]cima(?:\s+\w+)?|"
+    r"\d{1,2}\s*[ªa])\s+(?:Turma|Se[çc][ãa]o|C[âa]mara)|Corte\s+Especial|Tribunal\s+Pleno|Plen[áa]rio|"
+    r"[ÓO]rg[ãa]o\s+Especial|SB?DI-?[12I]{1,2})")
+_RX_DATA_JULGADO_CNJ = re.compile(
+    r"(?i:\bj\.|\bjulg\.|\bjulgad[oa]\s+em|\bjulgamento\s+em|\bdata\s+d[eo]\s+julgamento|\bDJe|\bDJEN|\bDEJT|"
+    r"\bpublicad[oa]\s+em)\s*:?\s*(?:de\s*)?\d{1,2}[/-]\d{1,2}[/-]\d{2,4}")
+_RX_TRIBUNAL_REF = re.compile(
+    r"(?:\(|;\s*)\s*(?:STF|STJ|TST|TSE|STM|TRF-?\d|TRT-?\d{1,2}|TJ[A-Z]{2}|TJDFT)\s*[,;]\s*(?:[^\s,;()]+\s+){0,6}$")
+
+
+def _referencia_depois(texto, fim):
+    'O resto da referência depois do número: até 120 caracteres na mesma linha, parando no parêntese que'
+
+
+
+    trecho = texto[fim:fim + 120].split("\n", 1)[0]
+    corte = re.search(r"[);]|\d{7}-\d{2}\.\d{4}", trecho)
+    return trecho[:corte.start()] if corte else trecho
+
+
+def _cnj_de_julgado_citado(texto, ini, fim):
+    'True quando o número CNJ em (ini, fim) é de precedente CITADO (fica em claro); False quando é do próprio'
+
+    linha_ini = texto.rfind("\n", 0, ini) + 1
+    antes = texto[max(linha_ini, ini - 80):ini]
+    colada = _RX_CLASSE_COLADA.search(antes[-14:])
+
+    sem_sigla = antes[:len(antes) - (len(antes[-14:]) - colada.start())] if colada else antes
+    if _RX_PROPRIO_ANTES.search(sem_sigla) or _RX_PROPRIO_NA_LINHA.search(antes):
+        return False
+    if any(m.end() <= ini for m in _RX_LINHA_DE_PARTE_CNJ.finditer(texto, max(linha_ini, ini - 120), ini)):
+        return False
+    if colada:
+        return True
+    depois = _referencia_depois(texto, fim)
+    sinal_depois = bool(_RX_RELATOR_CNJ.search(depois) or _RX_ORGAO_CNJ.search(depois)
+                        or _RX_DATA_JULGADO_CNJ.search(depois))
+    if _RX_TRIBUNAL_REF.search(antes):
+        return True
+    classe = _RX_CLASSE_ANTES.search(texto[max(linha_ini, ini - 70):ini])
+    if classe:
+
+
+        inicio_classe = max(linha_ini, ini - 70) + classe.start()
+        prosa_antes = re.search(r"[a-zà-ÿ]{2,}", texto[linha_ini:inicio_classe])
+        return bool(sinal_depois or prosa_antes)
+    return sinal_depois
+
+
+ZONA_JULGADO_CITADO = "julgado_citado"
 
 
 def _candidatos_deterministicos(texto, digito_invalido=None,
@@ -379,6 +543,13 @@ def _candidatos_deterministicos(texto, digito_invalido=None,
     for tipo, rx, validar in specs:
         for m in rx.finditer(texto or ""):
             bruto = m.group(0)
+            if tipo == "CNJ" and _cnj_de_julgado_citado(texto, m.start(), m.end()):
+
+
+                saida.append({"inicio": m.start(), "fim": m.end(), "tipo": tipo, "valor": bruto,
+                              "confianca": 1.0, "origem": "deterministica",
+                              "julgado_citado": True})
+                continue
             if validar(bruto):
                 saida.append({"inicio": m.start(), "fim": m.end(), "tipo": tipo,
                               "valor": bruto, "confianca": 1.0,
@@ -526,14 +697,26 @@ _PAL_NOME = r"(?:[A-ZÀ-Ý][a-zà-ÿ]{1,}|[A-ZÀ-Ý]{2,})"
 NOME_RX = r"(?P<nome>" + _PAL_NOME + r"(?:[ \t]+(?:" + _CONECTIVO + r"[ \t]+)?" + _PAL_NOME + r"){1,6})"
 
 
+
+
+_ENFASE = r"(?:\*\*|__|\*|_)?"
+
 ROTULADO_RX = re.compile(
-    r"(?<![\wÀ-ÿ])(?:" + "|".join(_ROTULOS_PARTE) + r")\s*(?:\([^)]{0,30}\))?\s*[:\-–—]\s*" + NOME_RX, re.I)
+    r"(?<![\wÀ-ÿ])(?:" + "|".join(_ROTULOS_PARTE) + r")\s*(?:\([^)]{0,30}\))?\s*[:\-–—]\s*" + _ENFASE
+    + NOME_RX, re.I)
+
+
 
 QUALIFICADO_RX = re.compile(
-    NOME_RX + r"\s*,\s*(?:(?:j[áa]\s+)?qualificad[oa]|brasileir[oa]|portugu[eê]s|estrangeir[oa]|nacionalidade|"
-    r"natural\s+de|maior|menor|capaz|solteir[oa]|casad[oa]|divorciad[oa]|vi[úu]v[oa]|separad[oa]|"
+    NOME_RX + _ENFASE + r"(?:\s*,\s*(?:(?:j[áa]\s+)?qualificad[oa]|brasileir[oa]|portugu[eê]s|estrangeir[oa]|"
+    r"nacionalidade|natural\s+de|maior|menor|capaz|solteir[oa]|casad[oa]|divorciad[oa]|vi[úu]v[oa]|separad[oa]|"
     r"portador|inscrit[oa]\s+n[oa]\s+CPF|CPF|RG|nascid[oa]\s+em|residente|domiciliad[oa]|"
-    r"aposentad[oa]|desempregad[oa]|autônom[oa]|autonom[oa])\b")
+    r"aposentad[oa]|desempregad[oa]|autônom[oa]|autonom[oa]|" + _CONSELHOS + r")|\s*\(\s*CPF)\b")
+
+
+
+TESTEMUNHA_PROSA_RX = re.compile(
+    r"(?<![\wÀ-ÿ])(?i:testemunhas?)(?:\s+(?:d[oa]s?)\s+[a-zà-ÿ]+)?\s*,?\s*" + _ENFASE + NOME_RX)
 
 _QUALIF_ADVOGADO_RX = re.compile(r"\bOAB\b|\badvogad[oa]s?\b|\bprocurador", re.I)
 _ROTULO_FORA_RX = re.compile(r"(?:" + "|".join(_ROTULOS_FORA) + r")\s*[:\-–—]?\s*$", re.I)
@@ -671,12 +854,27 @@ def _candidatos_heuristica_nome(texto, deny):
         achado = _nome_da_captura(m.group("nome"), texto, m.start("nome"), negados, teto)
         if achado:
             achados.setdefault(_norm(achado[0]), achado)
+    for m in TESTEMUNHA_PROSA_RX.finditer(texto):
+
+
+        nome, ini_nome = m.group("nome"), m.start("nome")
+        pedacos, pos = [], 0
+        for sep in re.finditer(r"\s+e\s+(?=[A-ZÀ-Ý])", nome):
+            esquerda, direita = nome[pos:sep.start()], nome[sep.end():]
+            if len(esquerda.split()) >= 2 and len(direita.split()) >= 2:
+                pedacos.append((esquerda, ini_nome + pos))
+                pos = sep.end()
+        pedacos.append((nome[pos:], ini_nome + pos))
+        for pedaco, ini_pedaco in pedacos:
+            achado = _nome_da_captura(pedaco, texto, ini_pedaco, negados, teto)
+            if achado:
+                achados.setdefault(_norm(achado[0]), achado)
     saida = []
     for chave_norm, (nome, ini, fim) in achados.items():
         chave = ("PESSOA", chave_norm)
         vistos = set()
         for var in _variantes(nome):
-            for mm in re.finditer(r"(?<![\wÀ-ÿ])" + re.escape(var) + r"(?![\wÀ-ÿ])", texto):
+            for mm in re.finditer(r"(?<![^\W_])" + re.escape(var) + r"(?![^\W_])", texto):
                 if (mm.start(), mm.end()) in vistos:
                     continue
                 vistos.add((mm.start(), mm.end()))
@@ -888,7 +1086,7 @@ def _candidatos_partes(texto, partes):
         vizinhas = _palavras_da_parte(parte)
         for forma in parte["formas"]:
             palavras = forma.split()
-            rx = re.compile(r"(?<!\w)" + r"\s+".join(re.escape(p) for p in palavras) + r"(?!\w)")
+            rx = re.compile(r"(?<![^\W_])" + r"\s+".join(re.escape(p) for p in palavras) + r"(?![^\W_])")
             for m in rx.finditer(dobrado):
                 ini, fim = origem[m.start()], origem[m.end() - 1] + 1
                 while fim < len(texto) and unicodedata.combining(texto[fim]):
@@ -1083,7 +1281,7 @@ def _rx_valor_dobrado(valor):
     palavras = _sem_acento(str(valor).casefold()).split()
     if not palavras:
         return None
-    return re.compile(r"(?<!\w)" + r"\s+".join(re.escape(p) for p in palavras) + r"(?!\w)")
+    return re.compile(r"(?<![^\W_])" + r"\s+".join(re.escape(p) for p in palavras) + r"(?![^\W_])")
 
 
 def _rx_digitos(valor):
@@ -1143,7 +1341,7 @@ def _achados_residuais(sanitizado, mapping, trechos_substituidos):
     achados, possiveis = [], []
     zonas = zonas_protegidas(sanitizado)
     for c in _candidatos_deterministicos(sanitizado):
-        if _dentro(c["inicio"], c["fim"], trechos_substituidos):
+        if _dentro(c["inicio"], c["fim"], trechos_substituidos) or c.get("julgado_citado"):
             continue
         if c["origem"] not in ("deterministica", "deterministica_padrao") and _zona_de(c, zonas):
             continue
@@ -1256,33 +1454,194 @@ _ABRE_FRASE = frozenset(_norm(p) for p in (
     "Como", "Mas", "Já", "Não", "Sim", "Então", "Assim", "Depois", "Antes", "Após", "Segundo", "Conforme"))
 _PREFIXO_DE_LUGAR = frozenset(_norm(p) for p in (
     "São", "Santa", "Santo", "Lei", "Rua", "Avenida", "Travessa", "Alameda", "Praça", "Rodovia", "Estrada", "Jardim",
-    "Vila", "Bairro", "Parque", "Largo", "Fazenda", "Sítio", "Edifício", "Condomínio", "Hospital", "Escola",
+    "Vila", "Bairro", "Parque", "Largo", "Fazenda", "Cidade", "Distrito", "Centro", "Sítio", "Edifício", "Condomínio", "Hospital", "Escola",
     "Colégio", "Universidade", "Faculdade", "Igreja", "Clínica", "Instituto"))
 
 
-def _nomes_a_revisar(sanitizado, deny, trechos_substituidos=()):
-    """Quantas sequências de nome próprio sobraram no texto mascarado sem justificativa (só a contagem sai)."""
+
+
+
+
+
+
+_NOME_CAIXA_ALTA_SEQ = re.compile(
+    r"(?<![\wÀ-ÿ\[])(?:[A-ZÀ-Ý][A-ZÀ-Ý'’\-]{1,}(?:\s+(?:D[AEO]S?|E)\s+|[ \t]+)){1,5}[A-ZÀ-Ý][A-ZÀ-Ý'’\-]{1,}"
+    r"(?![\wÀ-ÿ\]])")
+_VOCABULARIO_CAIXA_ALTA = frozenset(_sem_acento(_norm(p)) for p in (
+    "Excelentíssimo", "Excelentíssima", "Exmo", "Exma", "Senhor", "Senhora", "Doutor", "Doutora", "Meritíssimo",
+    "Juiz", "Juíza", "Juízo", "Desembargador", "Desembargadora", "Ministro", "Ministra", "Relator", "Relatora",
+    "Presidente", "Vice", "Vara", "Varas", "Tribunal", "Turma", "Câmara", "Seção", "Subseção", "Órgão", "Pleno",
+    "Especial", "Comarca", "Foro", "Fórum", "Regional", "Central", "Juizado", "Justiça", "Trabalho", "Federal",
+    "Estadual", "Cível", "Criminal", "Família", "Sucessões", "Fazenda", "Pública", "Público", "Execuções", "Penais",
+    "Direito", "Recurso", "Recursos", "Ordinário", "Especial", "Extraordinário", "Revista", "Apelação", "Agravo",
+    "Instrumento", "Interno", "Embargos", "Declaração", "Contrarrazões", "Razões", "Contestação", "Réplica",
+    "Petição", "Inicial", "Ação", "Mandado", "Segurança", "Habeas", "Corpus", "Data", "Liminar", "Tutela",
+    "Urgência", "Antecipada", "Provisória", "Produção", "Prova", "Fatos", "Fato", "Pedido", "Pedidos", "Mérito",
+    "Preliminar", "Preliminares", "Síntese", "Demanda", "Tempestividade", "Cabimento", "Preparo", "Conclusão",
+    "Requerimentos", "Requerimento", "Fundamentos", "Fundamento", "Jurídicos", "Jurídico", "Legitimidade",
+    "Competência", "Valor", "Causa", "Gratuidade", "Benefício", "Provas", "Breve", "Relato", "Resumo",
+    "Admissibilidade", "Reforma", "Sentença", "Acórdão", "Decisão", "Despacho", "Ementa", "Voto", "Termos",
+    "Nestes", "Pede", "Deferimento", "Aguarda", "Processo", "Autos", "Origem", "Número", "Classe", "Assunto",
+    "Partes", "Parte", "Autor", "Autora", "Réu", "Ré", "Requerente", "Requerido", "Requerida", "Reclamante",
+    "Reclamada", "Reclamado", "Recorrente", "Recorrido", "Recorrida", "Apelante", "Apelado", "Apelada",
+    "Agravante", "Agravado", "Agravada", "Impetrante", "Impetrado", "Autoridade", "Coatora", "Paciente",
+    "Impetrada", "Exequente", "Executado", "Executada", "Embargante", "Embargado", "Litisconsorte", "Terceiro",
+    "Interessado", "Ministério", "Defensoria", "Procuradoria", "Advocacia", "Ordem", "Advogados", "Brasil",
+    "República", "Federativa", "Constituição", "Código", "Civil", "Penal", "Consolidação", "Leis", "Lei",
+    "Súmula", "Tema", "Orientação", "Jurisprudencial", "Repercussão", "Geral", "Repetitivo", "Danos", "Dano",
+    "Morais", "Moral", "Materiais", "Indenização", "Horas", "Extras", "Intervalo", "Intrajornada", "Adicional",
+    "Rescisão", "Indireta", "Verbas", "Rescisórias", "Alimentos", "Guarda", "Visitas", "Convivência", "Prisão",
+    "Preventiva", "Liberdade", "Provisória", "Nulidade", "Ilicitude", "Busca", "Apreensão", "Domiciliar",
+    "Compensação", "Restituição", "Tributo", "Tributária", "Receita", "Banco", "Caixa", "Econômica", "Estado",
+    "Município", "União", "Nacional", "Social", "Seguro", "Previdência", "Instituto", "Junta", "Comercial",
+    "Delegacia", "Polícia", "Militar", "Civil", "Guarnição", "Secretaria", "Superior", "Supremo", "Regional",
+    "Eleitoral", "Distrito", "Industrial", "Sumário", "Índice", "Anexo", "Anexos", "Documento", "Documentos",
+    "Rol", "Testemunhas", "Testemunha", "Obs", "Nota", "Atenção", "Urgente", "Sigiloso", "Segredo", "Prioridade",
+    "Idoso", "Tramitação", "Prioritária", "Vossa", "Excelência", "Senhoria", "Ilustríssimo", "Ilustre",
+    "Colenda", "Egrégio", "Egrégia", "Douta", "Douto", "Nobre", "Turma", "Seção", "Câmara", "Dissídio",
+    "Individual", "Coletivo", "Reclamação", "Trabalhista", "Plantão", "Judiciário", "Item", "Capítulo",
+
+    "Convenção", "Coletiva", "Dissídios", "Individuais", "Coletivos", "Eméritos", "Julgadores", "Julgador",
+    "Administração", "Tributária", "Tributário", "Tributários", "Declarações", "Débitos", "Créditos", "Fiscais",
+    "Fiscal", "Digitais", "Contribuições", "Escriturações", "Equiparação", "Salarial", "Matéria", "Fática",
+    "Supressão", "Parcial", "Condenação", "Indevida", "Acúmulo", "Funções", "Responsabilidade", "Objetiva",
+    "Risco", "Empreendimento", "Golpe", "Falha", "Prestação", "Serviço", "Serviços", "Central", "Atendimento",
+    "Terceiros", "Fraude", "Consumidor", "Relação", "Consumo", "Detenção", "Centro", "Penitenciária",
+    "Cadeia", "Inversão", "Ônus", "Abusividade", "Juros", "Cláusula", "Contrato", "Contratual",
+    "Repetição", "Indébito", "Cartão", "Crédito", "Senha", "Conta", "Corrente", "Salário", "Desconto", "Descontos",
+    "Penhora", "Impenhorabilidade", "Verba", "Alimentar", "Jornada", "Controle", "Ponto", "Cartões",
+    "Pré-assinalação", "Norma", "Validade", "Quitação", "Tese", "Vinculante", "Precedente",
+    "Precedentes", "Jurisprudência", "Doutrina", "Princípio", "Princípios", "Inteiro", "Teor"))
+
+_NAO_NOME_CAIXA_ALTA = frozenset({"na", "no", "nas", "nos", "em", "por", "para", "com", "sem", "ao", "aos", "pela",
+                                  "pelo", "pelas", "pelos", "ou", "que", "se", "um", "uma", "a", "o", "as", "os",
+                                  "sob", "sobre", "contra", "entre", "ate", "apos", "nao"})
+_ABRE_SECAO_CAIXA_ALTA = frozenset({"da", "do", "das", "dos", "de", "e", "a", "o", "as", "os", "ao", "aos", "na",
+                                    "no", "nas", "nos", "em", "para", "pela", "pelo", "sobre", "quanto"})
+
+_ROMANO_RX = re.compile(r"(?i)^[ivxlcdm]+$")
+
+
+_POSTOS = frozenset({"sd", "cb", "sgt", "ten", "cap", "maj", "cel", "pm", "gcm", "inv", "esc", "agt"})
+
+
+def _vizinha_caixa_alta(trecho, antes):
+    'A palavra imediatamente antes (ou depois) do trecho é palavra em caixa alta, com vogal e três letras ou'
+
+    tokens = trecho.split()
+    if not tokens:
+        return False
+    token = re.sub(r"^[^\wÀ-ÿ]+|[^\wÀ-ÿ]+$", "", tokens[-1] if antes else tokens[0])
+    return (len(token) >= 3 and token.isupper() and token.isalpha() and re.search(r"[AEIOUYÀ-Ý]", token) is not None
+            and token.casefold() not in ("das", "dos"))
+
+
+
+
+_CARGO_INICIAL_RX = re.compile(r"(?:" + "|".join(_ROTULOS_FORA) + r"|min\.?|des\.?|rel\.?)\s", re.I)
+_LISTA_DE_NOMES_RX = re.compile(r"(?:(?i:" + "|".join(_ROTULOS_FORA) + r"|min\.?|des\.?|rel\.?)\s+"
+                                r"(?:[A-ZÀ-Ý][\wÀ-ÿ'’\-]*\.?(?:\s+(?:d[aeo]s?|e)\s+|\s+|,\s*|\s+e\s+))+)$")
+
+
+def _depois_de_cargo(texto, ini):
+    antes = texto[max(0, ini - 160):ini]
+    return bool(_CARGO_ANTES.search(antes[-30:]) or _LISTA_DE_NOMES_RX.search(antes))
+
+
+def _palavra_de_nome_caixa_alta(palavra):
+    p = _sem_acento(_norm(palavra))
+    return (len(p) >= 2 and not _ROMANO_RX.match(p) and re.search(r"[aeiouy]", p) is not None
+            and p not in _VOCABULARIO_CAIXA_ALTA)
+
+
+def _linha_de(texto, pos):
+    return texto.count("\n", 0, pos) + 1
+
+
+def _nomes_a_revisar_detalhe(sanitizado, deny, trechos_substituidos=()):
+    '{chave: {"nome", "linhas"}} das sequências de nome próprio que sobraram no texto mascarado sem justificativa. Uso'
+
     zonas = zonas_protegidas(sanitizado)
     negados = set().union(*deny.values()) if deny else set()
-    distintos = set()
+
+
+
+    negados_uma = {_sem_acento(x) for x in negados if " " not in x}
+    negados_compostos = [_sem_acento(x) for x in negados if " " in x]
+    distintos = {}
+
+    def _sobrepoe(m):
+        return any(m.start() < f and i < m.end() for i, f in (trechos_substituidos or ()))
+
     for m in _NOME_PROPRIO_SEQ.finditer(sanitizado):
-        if any(m.start() < f and i < m.end() for i, f in (trechos_substituidos or ())):
+        if _sobrepoe(m):
             continue
         palavras = [_norm(p) for p in re.findall(r"[A-ZÀ-Ý][a-zà-ÿ'’\-]+", m.group(0))]
         while palavras and palavras[0] in _ABRE_FRASE:
             palavras = palavras[1:]
-        if len(palavras) < 2 or palavras[0] in _PREFIXO_DE_LUGAR or any(p in _PALAVRAS_DE_PECA for p in palavras):
+        while palavras and palavras[-1] in _POSTOS:
+            palavras = palavras[:-1]
+        if len(palavras) < 2 or palavras[0] in _PREFIXO_DE_LUGAR or any(p in _PALAVRAS_DE_PECA for p in palavras) \
+                or any(_sem_acento(p) in _VOCABULARIO_CAIXA_ALTA for p in palavras):
             continue
         if _norm(m.group(0)) in negados or _sem_acento(_norm(m.group(0))) in negados \
                 or any(p in negados or _sem_acento(p) in negados for p in palavras):
             continue
-        if _CARGO_ANTES.search(sanitizado[max(0, m.start() - 30):m.start()]):
+        if _depois_de_cargo(sanitizado, m.start()) or _CARGO_INICIAL_RX.match(m.group(0)):
             continue
         if _PJ_RX.search(m.group(0) + sanitizado[m.end():m.end() + 14]) \
-                or _zona_de({"inicio": m.start(), "fim": m.end()}, zonas):
+                or _zona_de({"inicio": m.start(), "fim": m.end()}, zonas) \
+                or _OAB_ADIANTE.search(sanitizado[m.end():m.end() + 80]):
             continue
-        distintos.add(" ".join(palavras))
-    return len(distintos)
+        distintos.setdefault(" ".join(palavras), {"nome": " ".join(m.group(0).split()), "linhas": []})["linhas"].append(
+            _linha_de(sanitizado, m.start()))
+    for m in _NOME_CAIXA_ALTA_SEQ.finditer(sanitizado):
+        if _sobrepoe(m):
+            continue
+        ini_linha = sanitizado.rfind("\n", 0, m.start()) + 1
+        fim_linha = sanitizado.find("\n", m.end())
+        linha = sanitizado[ini_linha:len(sanitizado) if fim_linha < 0 else fim_linha]
+        if not re.search(r"[a-zà-ÿ]", linha) and ":" not in linha:
+            continue
+        cruas = m.group(0).split()
+
+        anterior = re.search(r"(\S+)\s+$", sanitizado[max(ini_linha, m.start() - 12):m.start()])
+        if anterior and _norm(anterior.group(1).strip("*_#")) in _ABRE_SECAO_CAIXA_ALTA \
+                and anterior.group(1).strip("*_#").isupper():
+            continue
+        if any(_sem_acento(p.casefold()) in _NAO_NOME_CAIXA_ALTA for p in cruas):
+            continue
+        palavras = [_sem_acento(_norm(p)) for p in cruas if p.casefold() not in ("da", "de", "do", "das", "dos", "e")]
+        if len(palavras) < 2 or not all(_palavra_de_nome_caixa_alta(p) for p in palavras):
+            continue
+        frase = " " + _sem_acento(_norm(m.group(0))) + " "
+        if any(p in negados_uma for p in palavras) or any(" " + c + " " in frase for c in negados_compostos) \
+                or palavras[0] in {_sem_acento(x) for x in _PREFIXO_DE_LUGAR}:
+            continue
+
+
+        if _vizinha_caixa_alta(sanitizado[max(ini_linha, m.start() - 30):m.start()], antes=True) \
+                or _vizinha_caixa_alta(sanitizado[m.end():m.end() + 30].split("\n", 1)[0], antes=False):
+            continue
+        if _depois_de_cargo(sanitizado, m.start()):
+            continue
+        if _PJ_RX.search(m.group(0) + sanitizado[m.end():m.end() + 14]) \
+                or _zona_de({"inicio": m.start(), "fim": m.end()}, zonas) \
+                or _OAB_ADIANTE.search(sanitizado[m.end():m.end() + 80]):
+            continue
+        distintos.setdefault(" ".join(palavras), {"nome": " ".join(m.group(0).split()), "linhas": []})["linhas"].append(
+            _linha_de(sanitizado, m.start()))
+    return distintos
+
+
+
+_OAB_ADIANTE = re.compile(r"^[^\n]{0,60}?\[?\bOAB(?![a-z])|^[ \t]*\n\s*(?:\*\*)?\[?OAB(?![a-z])"
+                          r"|^\s*,\s*(?:[^\s,.;]+\s+){0,3}advogad[oa]\b", re.I)
+
+
+def _nomes_a_revisar(sanitizado, deny, trechos_substituidos=()):
+    """Quantas sequências de nome próprio sobraram no texto mascarado sem justificativa (só a contagem sai)."""
+    return len(_nomes_a_revisar_detalhe(sanitizado, deny, trechos_substituidos))
 
 
 def auditar_residuos(sanitizado, mapping, trechos_substituidos=(), mapping_base=None, partes=None):
@@ -1330,6 +1689,8 @@ def _propagar(texto, candidatos, lista_partes, zonas):
     palavras_lista = {_chave_de_parte(p): _palavras_da_parte(p) for p in lista_partes or []}
     vistos, saida = set(), []
     for c in candidatos:
+        if c.get("julgado_citado"):
+            continue
         tipo, valor = c["tipo"], str(c["valor"])
         chave = c.get("chave") or _chave_de_entidade(tipo, valor)
         buscas = []
@@ -1368,6 +1729,65 @@ def _propagar(texto, candidatos, lista_partes, zonas):
                     continue
                 ocupado.append((ini, fim))
                 saida.append(novo)
+    saida += _propagar_variantes(texto, dobrado, origem, minusculas, candidatos, ocupado, zonas)
+    return saida
+
+
+
+
+
+
+
+
+_PRENOME_MINIMO = 3
+
+
+def _propagar_variantes(texto, dobrado, origem, minusculas, candidatos, ocupado, zonas):
+    saida = []
+    deny_palavras = {_sem_acento(x) for x in _PALAVRAS_DE_PECA | _ABRE_FRASE | _PALAVRAS_COMUNS_DE_ABERTURA}
+    prenomes = {}
+    logradouros = {}
+    for c in candidatos:
+        if c.get("julgado_citado"):
+            continue
+        chave = c.get("chave") or _chave_de_entidade(c["tipo"], c["valor"])
+        if c["tipo"] == "PESSOA":
+            nome = str(c.get("canonico") or c["valor"])
+            sig = [p for p in _forma_dobrada(nome).split() if p not in _CONECTIVOS_DE_NOME and p != "e"]
+            if len(sig) >= 2 and len(sig[0]) >= _PRENOME_MINIMO and sig[0].isalpha() and sig[0] not in deny_palavras:
+                prenomes.setdefault(sig[0], {})[chave] = (frozenset(sig), c)
+        elif c["tipo"] == "ENDERECO":
+            m = re.match(r"([^,\n]+?)(?:\s+n[º°.o]|\s*,|\s*$)", str(c["valor"]))
+            logradouro = m.group(1).strip() if m else ""
+            if len(logradouro.split()) >= 3:
+                logradouros.setdefault(_forma_dobrada(logradouro), (chave, c))
+    buscas = [(p, list(d.values())[0], next(iter(d)), "PESSOA") for p, d in prenomes.items() if len(d) == 1]
+    buscas += [(forma, (None, c), chave, "ENDERECO") for forma, (chave, c) in logradouros.items()]
+    for forma, (palavras, c), chave, tipo in buscas:
+        rx = _rx_valor_dobrado(forma)
+        if rx is None:
+            continue
+        for m in rx.finditer(dobrado):
+            ini, fim = origem[m.start()], origem[m.end() - 1] + 1
+            if any(ini < f and i < fim for i, f in ocupado):
+                continue
+            if tipo == "PESSOA":
+                if not _ocorrencia_da_lista_vale(texto, dobrado, m.start(), ini, [forma], palavras, minusculas):
+                    continue
+                seguinte = re.match(r"\s+(\S+)", texto[fim:fim + 40])
+                if seguinte and _PALAVRA_DE_NOME_RX.fullmatch(seguinte.group(1).rstrip(".,;:!?)")) \
+                        and _forma_dobrada(seguinte.group(1).rstrip(".,;:!?)")) not in palavras:
+                    continue
+            novo = {"inicio": ini, "fim": fim, "tipo": tipo, "valor": texto[ini:fim], "chave": chave,
+                    "confianca": round(float(c.get("confianca", 0.8)) * 0.9, 3), "origem": ORIGEM_PROPAGACAO}
+            if c.get("canonico"):
+                novo["canonico"] = c["canonico"]
+
+            novo["variante_de"] = str(c.get("canonico") or c["valor"])
+            if c.get("origem") not in ORIGENS_FIRMES and _zona_de(novo, zonas):
+                continue
+            ocupado.append((ini, fim))
+            saida.append(novo)
     return saida
 
 
@@ -1424,6 +1844,10 @@ def pseudonimizar_texto(texto, entidades_ner=None, denylist_path=None, sigiloso=
         if zona is not None and item.get("origem") in ("deterministica", "deterministica_padrao",
                                                        ORIGEM_PARTES):
             zona = None
+
+
+        if item.get("julgado_citado"):
+            zona = ZONA_JULGADO_CITADO
         if zona is not None:
 
 
@@ -1455,6 +1879,8 @@ def pseudonimizar_texto(texto, entidades_ner=None, denylist_path=None, sigiloso=
             partes_achadas.add(chave)
 
             entrada_mapping["canonico"] = item.get("canonico")
+        elif item.get("variante_de"):
+            entrada_mapping["canonico"] = item["variante_de"]
         mapping.append(entrada_mapping)
         cursor = item["fim"]
     partes.append(texto[cursor:])
@@ -2093,7 +2519,8 @@ def main():
                                              "total_residuos": auditoria.get("total_residuos") or 0,
                                              "nomes_a_revisar": auditoria.get("nomes_a_revisar") or 0},
                       "revisao_pendente": bool(so_nomes),
-                      "orientacao": ("Ficaram nomes próprios sem marcador no texto mascarado, na quantidade acima. "
+                      "orientacao": ("Ficaram nomes próprios sem marcador no texto mascarado, na quantidade acima; "
+                                     "o MD de revisão (--revisao, na raiz local segura) lista cada um com a linha. "
                                      "Confira com o advogado, página a página, e acrescente à lista de partes os que "
                                      "forem de pessoa; o texto mascarado só é lido depois dessa revisão.")
                       if so_nomes else None,
@@ -2163,6 +2590,29 @@ def _cli_reverter(args):
     return 0
 
 
+def _md_nomes_a_revisar(resultado):
+    'Linhas do MD com os NOMES A REVISAR, nome e linha (04/12: o MD dizia «nomes_a_revisar=7» sem dizer quais nem'
+
+
+    sanitizado = resultado.get("texto_sanitizado")
+    if not isinstance(sanitizado, str):
+        return []
+    try:
+        detalhe = _nomes_a_revisar_detalhe(sanitizado, _denylist())
+    except Exception as erro:
+        return [f"## Nomes a revisar — lista indisponível ({erro.__class__.__name__}); confira o texto inteiro", ""]
+    if not detalhe:
+        return ["## Nomes a revisar — nenhum", ""]
+    linhas = [f"## Nomes a revisar — {len(detalhe)}", "",
+              "Nomes próprios que ficaram sem marcador no texto mascarado. Os que forem de pessoa (parte, testemunha, "
+              "terceiro) vão para a lista de partes (--partes) ou para --ner-json, e a peça roda de novo.", "",
+              "| nome | linha(s) no texto mascarado |", "|---|---|"]
+    for item in sorted(detalhe.values(), key=lambda x: x["linhas"][0]):
+        nome = item["nome"].replace("|", "/")
+        linhas.append(f"| {nome} | {', '.join(str(n) for n in sorted(set(item['linhas'])))} |")
+    return linhas + [""]
+
+
 def md_revisao(texto, resultado, caminho_excecoes):
     'MD de REVISAO: cada ocorrencia com tipo,'
 
@@ -2174,6 +2624,7 @@ def md_revisao(texto, resultado, caminho_excecoes):
               "Auditoria residual do texto mascarado: "
               + ("aprovada, nada sobrou" if (resultado.get("auditoria_residual") or {}).get("aprovada")
                  else "NÃO aprovada"), "",
+              ] + _md_nomes_a_revisar(resultado) + [
               "Palavra igual a um nome de uma palavra só, deixada sem máscara por estar em minúscula "
               "ou fazer parte de outro nome (\"15 dias\", \"São Paulo\"); confira se nenhuma é a "
               "pessoa: " + (", ".join(f"{t} {n}" for t, n in sorted(
