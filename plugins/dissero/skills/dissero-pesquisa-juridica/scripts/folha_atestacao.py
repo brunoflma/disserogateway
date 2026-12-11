@@ -503,7 +503,8 @@ def mensagem_conferencia(e=None):
         "veem o botão Encerrar e liberar.",
         "",
         f"Como: vou abrir a conferência e mostrar o endereço. Abra a conferência no Minha banca e "
-        f"revise: cada {e['um']} é {'comparada' if f else 'comparado'} com a fonte oficial e "
+        f"revise: abra «O que conferir antes de marcar Confere»; cada {e['um']} é "
+        f"{'conferida' if f else 'conferido'} na fonte oficial e "
         f"{'marcada' if f else 'marcado'} como confere, não confere (sai da peça) ou pendente, com "
         f"o motivo; {'as' if f else 'os'} que a máquina já conferiu vêm "
         f"{'marcadas' if f else 'marcados'} como confere, para ratificar. Enquanto a conferência "

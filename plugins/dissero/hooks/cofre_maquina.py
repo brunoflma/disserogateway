@@ -581,6 +581,11 @@ def ler_store_claude(ambiente=None, plataforma=None, executar=subprocess.run):
 
 
 if __name__ == "__main__":
+    for _fluxo_utf8 in (sys.stdout, sys.stderr):
+        try:
+            _fluxo_utf8.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     if sys.argv[1:] in (["-h"], ["--help"]):
         print("uso: cofre_maquina.py --token\n"
               "Imprime o token da reserva cifrada desta máquina (macOS e Linux sem Keychain ou chaveiro),\n"

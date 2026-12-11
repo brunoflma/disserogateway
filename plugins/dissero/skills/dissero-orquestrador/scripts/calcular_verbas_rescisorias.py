@@ -36,6 +36,8 @@
 
 
 
+
+
 import argparse, sys
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -125,12 +127,14 @@ def ultimo_aniversario(adm, dem):
     if anos <= 0:
         return adm
     ano = adm.year + anos
-    dia = adm.day
-    while True:
-        try:
-            return date(ano, adm.month, dia)
-        except ValueError:
-            dia -= 1
+    try:
+        return date(ano, adm.month, adm.day)
+    except ValueError:
+
+
+
+
+        return date(ano, 3, 1)
 
 
 def avos(inicio, fim):
@@ -159,6 +163,49 @@ def avos(inicio, fim):
     return min(total, 12), detalhe
 
 
+def somar_meses(d, n):
+    'A mesma data `n` meses depois; dia que o mês não tem cai no último dia dele (31/01 + 1'
+
+    total = d.month - 1 + n
+    ano, mes = d.year + total // 12, total % 12 + 1
+    dia = d.day
+    while True:
+        try:
+            return date(ano, mes, dia)
+        except ValueError:
+            dia -= 1
+
+
+def avos_ferias(inicio, fim):
+    'Avos de FÉRIAS proporcionais (CLT, art. 146, parágrafo único): 1/12 por mês de serviço'
+
+
+
+
+    if fim < inicio:
+        return 0, []
+    detalhe, total, k = [], 0, 0
+    while total < 12:
+        ini_k = somar_meses(inicio, k)
+        if ini_k > fim:
+            break
+        prox = somar_meses(inicio, k + 1)
+        fim_k = prox - timedelta(days=1)
+        if fim_k <= fim:
+            total += 1
+            detalhe.append(f"{ini_k:%d/%m}-{fim_k:%d/%m} (mês completo)")
+        else:
+            dias = (fim - ini_k).days + 1
+            if dias >= 15:
+                total += 1
+                detalhe.append(f"{ini_k:%d/%m}-{fim:%d/%m} ({dias}d)")
+            else:
+                detalhe.append(f"{ini_k:%d/%m}-{fim:%d/%m} ({dias}d — não conta, <15)")
+            break
+        k += 1
+    return min(total, 12), detalhe
+
+
 def brl(v):
     return f"R$ {v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
@@ -166,7 +213,9 @@ def brl(v):
 def main():
     ap = argparse.ArgumentParser(description="Verbas rescisórias determinísticas (Dissero)")
     ap.add_argument("--admissao", required=True)
-    ap.add_argument("--demissao", required=True)
+    ap.add_argument("--demissao", required=True,
+                    help="data da comunicação da dispensa (último dia, SEM a projeção do aviso); "
+                         "não use a saída da CTPS, que já é a data projetada (OJ 82 da SDI-1)")
     ap.add_argument("--motivo", required=True, choices=sorted(MOTIVOS))
     ap.add_argument("--salario", type=_reais, required=True, help="salário BASE mensal")
     ap.add_argument("--media-variaveis", dest="media", type=_reais, default=Decimal(0),
@@ -177,7 +226,8 @@ def main():
                          "saldo; dispensado não projeta nem indeniza")
     ap.add_argument("--saldo-fgts", dest="saldo_fgts", type=_reais, default=Decimal(0))
     ap.add_argument("--ferias-vencidas", dest="ferias_vencidas", type=int, default=0,
-                    help="períodos aquisitivos COMPLETOS não gozados")
+                    help="períodos aquisitivos COMPLETOS não gozados até a data da demissão, sem "
+                         "contar o que a projeção do aviso completa (esse o motor já paga)")
     ap.add_argument("--dias-saldo", dest="dias_saldo", type=int,
                     help="dias trabalhados no mês da rescisão (padrão: dia da demissão)")
     a = ap.parse_args()
@@ -230,7 +280,11 @@ def main():
             linhas.append(f"Aviso prévio INDENIZADO: {dias_pagos:g} dias ({comp}{meia}) = "
                           f"{brl(valor_aviso)}")
 
-    fim_projetado = dem + timedelta(days=int(round(dias_av * (fracao or 0)))) if projeta else dem
+
+
+
+    dias_proj = int((Decimal(dias_av) * Decimal(str(fracao or 0))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    fim_projetado = dem + timedelta(days=dias_proj) if projeta else dem
     if projeta:
         linhas.append(f"Projeção do aviso (CLT, art. 487, § 1º): avos contados até "
                       f"{fim_projetado:%d/%m/%Y}")
@@ -250,14 +304,32 @@ def main():
                       f"{brl(ferias_venc)}")
 
 
+
+
+
+
     ferias_prop = Decimal(0)
+    ferias_compl = Decimal(0)
     if regra["ferias_prop"]:
         ini_aq = ultimo_aniversario(adm, dem)
-        n_fp, det_fp = avos(ini_aq, fim_projetado)
+        ini_aq_proj = ultimo_aniversario(adm, fim_projetado)
+        if ini_aq_proj > ini_aq:
+            ferias_compl = centavos(base * 4 / 3)
+            avisos.append(f"o período aquisitivo {ini_aq:%d/%m/%Y} a "
+                          f"{ini_aq_proj - timedelta(days=1):%d/%m/%Y} foi pago como férias integrais "
+                          "porque a projeção do aviso o completou: ele NÃO entra em --ferias-vencidas, "
+                          "mesmo que a CTPS ou o TRCT o mostrem vencido (a saída anotada já é a "
+                          "projetada, OJ 82 da SDI-1); contá-lo ali paga o mesmo período duas vezes")
+            linhas.append(f"Férias INTEGRAIS + 1/3 do período aquisitivo {ini_aq:%d/%m/%Y} a "
+                          f"{ini_aq_proj - timedelta(days=1):%d/%m/%Y}, completado pela "
+                          f"projeção do aviso: {brl(ferias_compl)}")
+            ini_aq = ini_aq_proj
+        n_fp, det_fp = avos_ferias(ini_aq, fim_projetado)
         ferias_prop = centavos(base * n_fp * 4 / 36)
         linhas.append(f"Férias PROPORCIONAIS + 1/3: {n_fp}/12 — período aquisitivo desde "
                       f"{ini_aq:%d/%m/%Y} = {brl(ferias_prop)}")
-        linhas.append(f"    avos de férias: {', '.join(det_fp)}")
+        linhas.append(f"    avos de férias (mês a partir do período aquisitivo): "
+                      f"{', '.join(det_fp)}")
     else:
         linhas.append("Férias PROPORCIONAIS: NÃO devidas neste motivo (justa causa — "
                       "Súmula 171-TST; as VENCIDAS subsistem)")
@@ -265,16 +337,25 @@ def main():
 
     decimo = Decimal(0)
     if regra["decimo_prop"]:
-        ini_13 = max(adm, date(dem.year, 1, 1))
-        n_13, det_13 = avos(ini_13, fim_projetado)
-        decimo = centavos(base * n_13 / 12)
-        linhas.append(f"13º PROPORCIONAL: {n_13}/12 — ano civil desde {ini_13:%d/%m/%Y} = "
-                      f"{brl(decimo)}")
-        linhas.append(f"    avos de 13º: {', '.join(det_13)}")
+
+
+
+        ano = dem.year
+        while ano <= fim_projetado.year:
+            ini_13 = max(adm, date(ano, 1, 1))
+            fim_13 = min(fim_projetado, date(ano, 12, 31))
+            n_13, det_13 = avos(ini_13, fim_13)
+            valor_13 = centavos(base * n_13 / 12)
+            decimo += valor_13
+            rotulo = "" if fim_projetado.year == dem.year else f" de {ano}"
+            linhas.append(f"13º PROPORCIONAL{rotulo}: {n_13}/12 — ano civil desde "
+                          f"{ini_13:%d/%m/%Y} = {brl(valor_13)}")
+            linhas.append(f"    avos de 13º: {', '.join(det_13)}")
+            ano += 1
     else:
         linhas.append("13º PROPORCIONAL: NÃO devido neste motivo (justa causa)")
 
-    bruto = saldo + valor_aviso + ferias_venc + ferias_prop + decimo
+    bruto = saldo + valor_aviso + ferias_venc + ferias_compl + ferias_prop + decimo
     linhas.append(f"BRUTO (antes de INSS/IRRF): {brl(bruto)}")
 
 
@@ -329,6 +410,10 @@ def main():
     if a.ferias_vencidas == 0 and anos >= 1:
         avisos.append(f"{anos} ano(s) de casa e --ferias-vencidas 0: confira se não há período "
                       "aquisitivo completo não gozado (e se há, se é em dobro — CLT 137)")
+    if regra["decimo_prop"] and (dem.month, dem.day) > (11, 30):
+        avisos.append("término depois de 30/11: o adiantamento do 13º (até 30/11) e a parcela de "
+                      "20/12, se já pagos, se compensam com o 13º deste cálculo (Lei 4.749/1965, "
+                      "arts. 1º a 3º); o valor acima é o devido no ano, antes da compensação")
     if a.saldo_fgts == 0 and regra["multa"]:
         avisos.append("saldo do FGTS informado como zero: a multa incidiu só sobre os depósitos "
                       "rescisórios — junte o extrato da conta vinculada")

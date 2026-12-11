@@ -24,6 +24,8 @@ IDS = [
     "salario_liquido_inss", "dosimetria_penal", "progressao_regime",
     "auditoria_pjecalc", "jurimetria_admissibilidade", "revisional_taxa_media",
     "tributo_federal_lei_9430", "relevancia_presuncao_valor", "resumo_343a",
+    "aposentadoria_ec103", "valor_causa_previdenciario", "quadro_cnis",
+    "juizado_especial_estadual", "repeticao_indebito", "horas_extras_tema9_tst",
 ]
 SHA_RX = re.compile(r"^[0-9a-f]{64}$")
 
@@ -50,7 +52,7 @@ def validar(dados, hoje=None):
         return ["schema_version inválida"]
     itens = dados.get("capacidades")
     if not isinstance(itens, list) or len(itens) != len(IDS):
-        return ["o catálogo deve conter exatamente doze capacidades"]
+        return ["o catálogo deve conter exatamente dezoito capacidades"]
     if [x.get("id") for x in itens if isinstance(x, dict)] != IDS:
         erros.append("ordem/IDs das capacidades divergem do plano aprovado")
     hoje = hoje or dt.date.today()
@@ -111,4 +113,10 @@ def main():
 
 
 if __name__ == "__main__":
+    import sys
+    for _fluxo_utf8 in (sys.stdout, sys.stderr):
+        try:
+            _fluxo_utf8.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     raise SystemExit(main())

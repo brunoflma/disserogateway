@@ -145,8 +145,9 @@ AVISO_PROXY = (
 
 AVISO_CONTAGEM_POR_PISO = (
     "CONTAGEM POR PISO: a API publica do DataJud devolve no maximo %d com relacao 'gte', e "
-    "o cliente somente-leitura da casa nao aceita agregacao. O n usado e PISO, nao total, e "
-    "a confianca foi rebaixada por isso" % TETO_CONTAGEM_EXATA)
+    "o cliente somente-leitura da casa nao aceita agregacao; pela jurimetria do Zetema, "
+    "'partial: true' (o CNJ encerrou a contagem antes do fim) tambem faz do total um minimo. "
+    "O n usado e PISO, nao total, e a confianca foi rebaixada por isso" % TETO_CONTAGEM_EXATA)
 
 
 def _wilson(sucessos, total, z=Z_95):
@@ -279,7 +280,8 @@ def main(argv=None):
                     help="uma de: " + ", ".join(sorted(GRANDEZAS_ADMITIDAS)))
     ap.add_argument("--rotulo", required=True, help="o que foi contado, em portugues")
     ap.add_argument("--contagem-exata", required=True, choices=("sim", "nao"),
-                    help="'nao' quando o n veio de hits.total com relacao 'gte'")
+                    help="'nao' quando o n veio de hits.total com relacao 'gte', ou da "
+                         "jurimetria do Zetema com 'partial: true' ou total de 10000")
     ap.add_argument("--piso-amostra", type=int, default=PISO_AMOSTRA)
     ap.add_argument("--largura-maxima", type=float, default=LARGURA_MAXIMA)
     args = ap.parse_args(argv)
@@ -293,4 +295,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for _fluxo_utf8 in (sys.stdout, sys.stderr):
+        try:
+            _fluxo_utf8.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     sys.exit(main())

@@ -314,7 +314,8 @@ CAPACIDADES = {
         "rotulo": "Jurimetria e capa/movimentos do DataJud",
         "ordem": ("zetema",),
         "embarcada": "datajud_client.py com a chave pública do CNJ embutida (tempo_tramitacao.py, admissibilidade_numero.py)",
-        "sem_conector": "embarcada", "aviso": "",
+        "sem_conector": "embarcada",
+        "aviso": "sem o Zetema sai capa, movimentos e contagem por registro, mas não a contagem agregada; quando o CNJ recusa a consulta, a rota embarcada não é plano B, porque consulta a mesma base",
     },
     "diligencia_cadastral": {
         "rotulo": "Qualificação de pessoa jurídica (razão social, sede, sócios)",

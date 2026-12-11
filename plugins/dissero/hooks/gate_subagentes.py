@@ -50,6 +50,8 @@
 
 
 
+
+
 import sys, os, json, re, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -483,8 +485,9 @@ def conferir_tipo(evento):
         if not m:
             return ("O pedido ao verificador de citações tem de começar pela marca que o plano da verificação gera, "
                     "«[Dissero · verificador · <código do texto> · k/N]»; na linha seguinte, «Regras:» com o papel do "
-                    "verificador; depois, o lote. Gere o pedido do lote pelo plano da verificação e despache-o como "
-                    "saiu, sem acrescentar nada.")
+                    "verificador; depois, o lote ou o arquivo dele. Gere o pedido do lote com «pedido --arquivo» e "
+                    "despache o «prompt» que ele devolve (ou, sem ele, o texto do arquivo) como saiu, sem acrescentar "
+                    "nada.")
         if not 1 <= int(m.group(2)) <= int(m.group(3)):
             return ("Na marca do verificador, o lote k vai de 1 ao total N de lotes do plano (k/N). Gere o pedido do "
                     "lote pelo plano da verificação e despache-o como saiu.")

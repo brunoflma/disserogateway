@@ -803,6 +803,7 @@ def situacao_login(credenciais=CREDENCIAIS, origem=ORIGEM, agora_ms=None) -> str
 
 
 
+
     if ler_token_oauth(credenciais, origem, agora_ms):
         return "valido"
     d = _store_login(credenciais)
@@ -2342,4 +2343,9 @@ def executar_fechado(evento, ctx) -> dict | None:
 
 
 if __name__ == "__main__":
+    for _fluxo_utf8 in (sys.stdout, sys.stderr):
+        try:
+            _fluxo_utf8.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     raise SystemExit(main())

@@ -61,12 +61,19 @@ _PYW() { _W=""; case "$1" in */*) _W="$1"; return ;; esac; local IFS=:; for _d i
 # (sys.executable) ficam em ~/.dissero/python_ok; enquanto o atalho for o mesmo e o registro for mais
 # novo que ele, o hook roda direto no executável real, sem sonda e sem o lançador do atalho.
 # Cada subida do Python custa ~0,5 s nesta máquina, e sob carga o hook estourava o tempo-limite.
+# Bytecode fora da pasta do plugin (07/12/2026): o ambiente do Claude Code traz PYTHONDONTWRITEBYTECODE,
+# que fazia cada hook recompilar o próprio módulo a cada chamada (gate_entrega: 0,38 s contra 0,20 s).
+unset PYTHONDONTWRITEBYTECODE; export PYTHONPYCACHEPREFIX="${HOME:-/tmp}/.dissero/pycache"
 _PYOK="${HOME:-/tmp}/.dissero/python_ok"
 PY=""; for _v in 1 2; do for _c in python3 python "py -3" /opt/homebrew/bin/python3 /usr/local/bin/python3; do _PYW "${_c%% *}"; [ -n "$_W" ] || continue; case "$_W" in */WindowsApps/*) [ "$_v" = 2 ] || continue ;; *) [ "$_v" = 1 ] || continue ;; esac; _M=""; [ -f "$_PYOK" ] && { IFS= read -r _M < "$_PYOK" || :; }; _X="${_M##*|}"; if [ -n "$_PYOK" ] && [ "$_PYOK" -nt "$_W" ] && [ "${_M%|*}" = "$_c|$_W" ]; then case "$_X" in *" "*|"") PY="$_c" ;; *) if [ -x "$_X" ]; then PY="$_X"; else PY="$_c"; fi ;; esac; break 2; fi; $_c -c "import sys; sys.exit(sys.version_info < (3, 9))" </dev/null >/dev/null 2>&1 && { PY="$_c"; _X="$($_c -c "import sys; print(sys.executable)" </dev/null 2>/dev/null)"; _X="${_X%$'\r'}"; _X="${_X//\\/\/}"; case "$_X" in *" "*|"") ;; *) [ -x "$_X" ] && PY="$_X" ;; esac; [ -n "$_PYOK" ] && mkdir -p "${_PYOK%/*}" 2>/dev/null && printf '%s' "$_c|$_W|$_X" > "$_PYOK.$$" 2>/dev/null && mv -f "$_PYOK.$$" "$_PYOK" 2>/dev/null; break 2; }; done; done
 [ -n "$PY" ] || bloquear
 
+# Gate como módulo importado (08/12/2026): pelo caminho, o Python recompila o arquivo inteiro a cada chamada;
+# pelo _rodar_hook.py (rodado pelo caminho, então a pasta do caso nunca entra no sys.path) usa o .pyc guardado.
+# Sem o stub ao lado (cópia parcial), roda pelo caminho como antes. Só builtins: nenhum processo a mais.
+if [ -f "$RAIZ/hooks/_rodar_hook.py" ]; then _G=("$RAIZ/hooks/_rodar_hook.py" gate_licenca); else _G=("$RAIZ/hooks/gate_licenca.py"); fi
 # O gate escreve direto na saída, sem pipe nem captura em subshell (cada fork custa caro no
 # Windows). Saída != 0 continua bloqueando como antes.
-$PY "$RAIZ/hooks/gate_licenca.py" <<<"$EV" 2>/dev/null; RC=$?
+$PY "${_G[@]}" <<<"$EV" 2>/dev/null; RC=$?
 [ "$RC" -eq 0 ] || bloquear
 exit 0

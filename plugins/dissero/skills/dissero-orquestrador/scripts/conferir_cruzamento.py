@@ -165,4 +165,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for _fluxo_utf8 in (sys.stdout, sys.stderr):
+        try:
+            _fluxo_utf8.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
     sys.exit(main())

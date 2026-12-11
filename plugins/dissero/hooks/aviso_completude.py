@@ -27,10 +27,23 @@ except Exception:
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
-try:
-    import gate_entrega as _ge
-except Exception:
-    _ge = None
+
+
+
+_ge = None
+_ge_tentado = False
+
+
+def _gate():
+    global _ge, _ge_tentado
+    if not _ge_tentado:
+        _ge_tentado = True
+        try:
+            import gate_entrega as modulo
+            _ge = modulo
+        except Exception:
+            _ge = None
+    return _ge
 
 _MSG = ("[Dissero · completude] Você está redigindo prosa (.md) mas o briefing/intake desta peça ainda "
         "não está concluído no PECA_STATE. Rode o intake do dissero-orquestrador e "
@@ -177,12 +190,14 @@ def _eh_md(p):
 
 
 def _is_tmp(p):
-    return _ge._is_tmp(p) if _ge is not None else False
+    ge = _gate()
+    return ge._is_tmp(p) if ge is not None else False
 
 
 def _localizar_state(alvo, cwd):
-    if _ge is not None:
-        return _ge._localizar_state(alvo, cwd)
+    ge = _gate()
+    if ge is not None:
+        return ge._localizar_state(alvo, cwd)
     cand = os.path.join(cwd or os.getcwd(), "PECA_STATE.json")
     return cand if os.path.exists(cand) else None
 

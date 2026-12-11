@@ -10,6 +10,8 @@
 # e o contador da sessão não terminam em .json e não desligam o caminho rápido.
 _B="${DSR_CASO_BASE:-$HOME/.dissero}/sigilo"
 _LIDO=""
+# Zerada aqui: a variável herdada do ambiente não pode pular o julgamento.
+_SO_INDICE=""
 # Sem processo: o glob sem correspondência fica literal, e o -e falha.
 for _f in "$_B"/*.json; do break; done
 if [ ! -e "$_f" ]; then
@@ -20,6 +22,9 @@ if [ ! -e "$_f" ]; then
   # qualquer nome («Sigilo», «settings»). Expansão do próprio bash, sem processo.
   _T="${_IN#*\"tool_input\"}"
   _ALVO=""
+  _AGENTE=""
+  # Saída do caminho rápido: sai na hora, menos no Agent, que ainda dispara a montagem do índice (ver abaixo).
+  _fim_rapido() { if [ -n "$_AGENTE" ]; then _SO_INDICE=1; else exit 0; fi; }
   # Anonimização (3.6.0, F81): com alguma marca na pasta, TODA ferramenta sobe o Python, que nega a que alcança o
   # arquivo marcado (leitura, busca, terminal, conector; revisão adversarial, 29/11: antes só a leitura). Sem marca,
   # glob literal, nada muda. A pasta base do Python é a de DSR_CASO_BASE ou a pessoal do sistema (USERPROFILE no
@@ -39,6 +44,11 @@ if [ ! -e "$_f" ]; then
       case "$_T" in *'.pdf"'*|*'.docx"'*|*'.doc"'*|*'.docm"'*|*'.odt"'*|*'.rtf"'*|*'.txt"'*) _ALVO=1 ;; esac ;;
     # Pedido de texto ao conector (F86): na cópia completa o Python o troca pelo arquivo que veio com ela.
     *'__carregar_recurso"'*) _ALVO=1 ;;
+    # Agente aberto (quinta revisão de 10/12/2026): o índice do método começa a ser montado antes da devolução. Sem
+    # isto o caminho rápido saía aqui, o índice ficava frio, e a primeira devolução com o texto do método passava só
+    # com o lembrete. Sem outro motivo para subir o Python, a montagem vai para um processo em segundo plano e a
+    # ferramenta segue na hora, como antes (sob carga, o julgamento inteiro do Agent passava de 7 s, rente ao vigia).
+    *'"tool_name":"Agent"'*|*'"tool_name": "Agent"'*|*'"tool_name":"Task"'*|*'"tool_name": "Task"'*) _AGENTE=1 ;;
   esac
   # Comando que não coube nos 8 KB lidos: o alvo pode estar depois do enchimento, e o Python confere a
   # entrada inteira. Ferramenta de arquivo traz o caminho antes do conteúdo e fica no caminho rápido.
@@ -93,10 +103,10 @@ if [ ! -e "$_f" ]; then
         case "$_IN" in
           *'"tool_name":"Grep"'*|*'"tool_name": "Grep"'*|*'"tool_name":"Glob"'*|*'"tool_name": "Glob"'*)
             case "$_T" in
-              *'"path"'*) case "$_T" in *users*|*appdata*|*home*|*'~'*) ;; *) exit 0 ;; esac ;;
+              *'"path"'*) case "$_T" in *users*|*appdata*|*home*|*'~'*) ;; *) _fim_rapido ;; esac ;;
               *) ;;
             esac ;;
-          *) exit 0 ;;
+          *) _fim_rapido ;;
         esac ;;
     esac
   fi
@@ -110,6 +120,9 @@ _PYW() { _W=""; case "$1" in */*) _W="$1"; return ;; esac; local IFS=:; for _d i
 # Cada subida do Python custa ~0,5 s nesta máquina, e sob carga o hook estourava o tempo-limite.
 # A memória só vale com um executável de nome Python (ataque de sondagem à rodada 3: «/usr/bin/true» no
 # terceiro campo desligava os hooks). Fora disso a sonda roda e regrava a memória, o que conserta os outros hooks.
+# Bytecode fora da pasta do plugin (07/12/2026): o ambiente do Claude Code traz PYTHONDONTWRITEBYTECODE,
+# que fazia cada hook recompilar o próprio módulo a cada chamada (gate_entrega: 0,38 s contra 0,20 s).
+unset PYTHONDONTWRITEBYTECODE; export PYTHONPYCACHEPREFIX="${HOME:-/tmp}/.dissero/pycache"
 _PYOK="${HOME:-/tmp}/.dissero/python_ok"
 PY=""; for _v in 1 2; do for _c in python3 python "py -3" /opt/homebrew/bin/python3 /usr/local/bin/python3; do _PYW "${_c%% *}"; [ -n "$_W" ] || continue; case "$_W" in */WindowsApps/*) [ "$_v" = 2 ] || continue ;; *) [ "$_v" = 1 ] || continue ;; esac; _M=""; [ -f "$_PYOK" ] && { IFS= read -r _M < "$_PYOK" || :; }; _X="${_M##*|}"; if [ -n "$_PYOK" ] && [ "$_PYOK" -nt "$_W" ] && [ "${_M%|*}" = "$_c|$_W" ] && case "${_X##*/}" in ""|python*|Python*) true ;; *) false ;; esac; then case "$_X" in *" "*|"") PY="$_c" ;; *) if [ -x "$_X" ]; then PY="$_X"; else PY="$_c"; fi ;; esac; break 2; fi; $_c -c "import sys; sys.exit(sys.version_info < (3, 9))" </dev/null >/dev/null 2>&1 && { PY="$_c"; _X="$($_c -c "import sys; print(sys.executable)" </dev/null 2>/dev/null)"; _X="${_X%$'\r'}"; _X="${_X//\\/\/}"; case "$_X" in *" "*|"") ;; *) [ -x "$_X" ] && PY="$_X" ;; esac; [ -n "$_PYOK" ] && mkdir -p "${_PYOK%/*}" 2>/dev/null && printf '%s' "$_c|$_W|$_X" > "$_PYOK.$$" 2>/dev/null && mv -f "$_PYOK.$$" "$_PYOK" 2>/dev/null; break 2; }; done; done
 [ -z "$PY" ] && exit 0
@@ -121,10 +134,19 @@ RAIZ="${CLAUDE_PLUGIN_ROOT:-${CODEX_PLUGIN_ROOT:-$(dirname "$(dirname "$0")")}}"
 # «timeout.exe» do Windows é outro programa. Sem ele (macOS), o mesmo vigia de sleep do gate_sigilo.sh: Python em
 # segundo plano com a entrada repassada à mão, KILL aos 9 s (137), vigia com as saídas em /dev/null.
 _TO=""; for _t in /usr/bin/timeout /bin/timeout; do [ -x "$_t" ] && { _TO="$_t"; break; }; done
+# Gate como módulo importado (08/12/2026): pelo caminho, o Python recompila o arquivo inteiro a cada chamada;
+# pelo _rodar_hook.py (rodado pelo caminho, então a pasta do caso nunca entra no sys.path) usa o .pyc guardado.
+# Sem o stub ao lado (cópia parcial), roda pelo caminho como antes. Só builtins: nenhum processo a mais.
+if [ -f "$RAIZ/hooks/_rodar_hook.py" ]; then _G=("$RAIZ/hooks/_rodar_hook.py" gate_sigilo); else _G=("$RAIZ/hooks/gate_sigilo.py"); fi
 # Grupo de processos próprio («set -m»): o KILL vai ao grupo inteiro, como o do coreutils, e alcança o neto de um
 # lançador que não faz exec (revisão adversarial de 27/11); sem grupo, cai no PID.
-_sem_coreutils() { set -m; $PY "$RAIZ/hooks/gate_sigilo.py" 2>/dev/null <&0 & _GP=$!; set +m; ( sleep 9; kill -KILL -- "-$_GP" 2>/dev/null || kill -KILL "$_GP" 2>/dev/null ) </dev/null >/dev/null 2>&1 & _VP=$!; wait "$_GP" 2>/dev/null; _RC=$?; kill "$_VP" 2>/dev/null; return "$_RC"; }
-_gate() { if [ -n "$_TO" ]; then "$_TO" -s KILL 9 $PY "$RAIZ/hooks/gate_sigilo.py" 2>/dev/null; else _sem_coreutils; fi; }
+_sem_coreutils() { set -m; $PY "${_G[@]:-$RAIZ/hooks/gate_sigilo.py}" 2>/dev/null <&0 & _GP=$!; set +m; ( sleep 9; kill -KILL -- "-$_GP" 2>/dev/null || kill -KILL "$_GP" 2>/dev/null ) </dev/null >/dev/null 2>&1 & _VP=$!; wait "$_GP" 2>/dev/null; _RC=$?; kill "$_VP" 2>/dev/null; return "$_RC"; }
+_gate() { if [ -n "$_TO" ]; then "$_TO" -s KILL 9 $PY "${_G[@]:-$RAIZ/hooks/gate_sigilo.py}" 2>/dev/null; else _sem_coreutils; fi; }
+# Só a montagem do índice (Agent sem outro motivo): em segundo plano, sem entrada e sem saída presas ao hook.
+if [ -n "${_SO_INDICE:-}" ]; then
+  ( $PY "${_G[@]:-$RAIZ/hooks/gate_sigilo.py}" --preparar-indice </dev/null >/dev/null 2>&1 & ) </dev/null >/dev/null 2>&1
+  exit 0
+fi
 # A entrada já lida volta inteira ao Python: o começo guardado e o resto ainda no tubo.
 if [ -n "$_LIDO" ]; then
   { printf '%s' "$_IN"; cat; } | _gate

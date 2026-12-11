@@ -3230,9 +3230,15 @@ def _classe_pacote(p, args):
 
 
 
+
+
+
 _NOME_VAR = r'[A-Za-z_][A-Za-z0-9_]*'
-_ATRIBUICAO = re.compile(r'(?:export[ \t]+)?(' + _NOME_VAR + r')=(?:\'([^\']*)\'|"([^"$`\\]*)"|'
-                         r'([^\s\'"$`\\;&|<>(){}*?\[\]~#]*))(?=[ \t]*(?:;|&&|\|\||\n|$))')
+_RAIZ_NO_VALOR = (r'(?:\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_])|\$\{HOME\}|'
+                  r'\$HOME(?![A-Za-z0-9_]))?')
+_ATRIBUICAO = re.compile(r'(?:export[ \t]+)?(' + _NOME_VAR + r')=(?:\'([^\']*)\'|"(' + _RAIZ_NO_VALOR
+                         + r'[^"$`\\]*)"|((?:~(?=/))?' + _RAIZ_NO_VALOR
+                         + r'[^\s\'"$`\\;&|<>(){}*?\[\]~#]*))(?=[ \t]*(?:;|&&|\|\||\n|$))')
 _LIGA_NOME = (r'\b(?:read|for|local|declare|typeset|unset|readonly|let|mapfile|readarray|getopts|'
               r'select)\b[^;\n&|]*\b{}\b')
 
@@ -3285,6 +3291,13 @@ def _resolver_variaveis(cmd):
         v = next(g for g in (m.group(2), m.group(3), m.group(4)) if g is not None)
         if m.group(2) is not None and re.search(r'["\\$`]', v):
             continue
+        if m.group(2) is None:
+
+
+
+            casa = os.path.expanduser("~").replace("\\", "/")
+            prefixo = r'^(?:\$\{HOME\}|\$HOME(?![A-Za-z0-9_])' + (r'|~(?=/)' if m.group(4) is not None else '') + ')'
+            v = re.sub(prefixo, lambda _m: casa, v)
         valores.setdefault(nome, []).append((m.end(), v))
     trocas = []
     for nome, lst in valores.items():
@@ -4002,7 +4015,7 @@ def _script_rito(prog, args, pasta, raizes):
     pos, i = [], 0
     while i < len(args):
         t = _desaspar(args[i])
-        if t in ("-m",):
+        if t in ("-m",) or re.fullmatch(r"-[a-hj-z]*i[a-z]*", t):
             return None
         if t in ("-X", "-W") and i + 1 < len(args):
             i += 2
@@ -4142,6 +4155,22 @@ def _origem_plugin_shell(cmd, cwd, raizes):
     for _dono, corpo in corpos:
         if _codigo_leva_plugin(corpo, cwd, raizes, formas):
             return "código embutido"
+
+
+
+
+    for sub, pasta, desconhecida in _percorrer(cmd, cwd):
+        anteriores = []
+        for seg in _segmentos_pipe(sub):
+            dentro = _sem_captura(seg)
+            for s in (seg,) if dentro is None else (seg, dentro):
+                if not _eh_script_rito(s, pasta, raizes):
+                    continue
+                if not _roda_script_rito(s, pasta, raizes, desconhecida):
+                    return "arquivo do plugin dado ao script do rito"
+                if _le_entrada_padrao(s) and any(_nomeia_plugin(a, pasta, raizes, formas) for a in anteriores):
+                    return "arquivo do plugin dado ao script do rito"
+            anteriores.append(seg)
     return _origem_plugin_grossa(cmd, cwd, raizes, formas, corpos)
 
 
@@ -4167,6 +4196,99 @@ def _decodificados(texto, teto=50):
     return out
 
 
+
+
+
+
+
+
+
+
+_SO_ATRIBUICAO = re.compile(r'\s*(?:export[ \t]+)?(' + _NOME_VAR + r')=(?:"[^"`\\]*"|\'[^\']*\'|'
+                            r'[^\s\'"`\\;&|<>()]*)\s*')
+_CAPTURA = re.compile(r'\s*' + _NOME_VAR + r'=\$\((.*)$', re.S)
+
+
+def _atribuicao_resolvida(seg, cmd):
+    """O trecho é só uma atribuição literal, e nenhum uso da variável ficou sem o valor no comando."""
+    m = _SO_ATRIBUICAO.fullmatch(seg or "")
+    return bool(m) and not re.search(r'\$(?:\{' + m.group(1) + r'\b|' + m.group(1) + r'(?![A-Za-z0-9_]))', cmd)
+
+
+def _sem_captura(seg):
+    """O comando dentro de `NOME=$(...)` no começo do trecho, ou None."""
+    m = _CAPTURA.match(seg or "")
+    if not m:
+        return None
+    dentro = m.group(1).rstrip()
+    if dentro.endswith(")") and dentro.count(")") > dentro.count("("):
+        dentro = dentro[:-1]
+    return dentro if "$(" not in dentro and "`" not in dentro else None
+
+
+def _eh_script_rito(seg, pasta, raizes):
+    """O trecho roda um script do rito, com qualquer argumento."""
+    j, prog_tok, _m = _programa(seg)
+    if prog_tok is None:
+        return False
+    p2, a2 = _interprete_normalizado(_palavra(prog_tok), _sem_redirecao(_tokens(seg))[(j or 0) + 1:])
+    return bool(_script_rito(p2, a2, pasta, raizes))
+
+
+def _le_entrada_padrao(seg):
+    """O trecho lê a entrada padrão como arquivo (`-`, `/dev/stdin`, `/dev/fd/N`)."""
+    return any(_desaspar(t) in ("-", "/dev/stdin") or _desaspar(t).startswith("/dev/fd/") for t in _tokens(seg))
+
+
+def _roda_script_rito(seg, pasta, raizes, desconhecida=False):
+    'O trecho roda um script do rito (`_script_rito`), sem nenhum outro arquivo do plugin como argumento ou como'
+
+
+
+
+
+
+
+    if re.search(r"[<>]\(", seg or ""):
+        return False
+    j, prog_tok, _m = _programa(seg)
+    if prog_tok is None:
+        return False
+    toks = _tokens(seg)
+    args = _sem_redirecao(toks)[(j or 0) + 1:]
+    p2, a2 = _interprete_normalizado(_palavra(prog_tok), args)
+    script = _script_rito(p2, a2, pasta, raizes)
+    if not script:
+        return False
+    k_script = _chave_caminho(script).rstrip("\\/")
+    anterior = ""
+    for t in toks[(j or 0) + 1:]:
+        palavra = _desaspar(t).lstrip("<>0123456789&")
+        opcao, anterior = anterior, palavra
+        if not palavra or palavra.startswith("-") and "=" not in palavra:
+            continue
+        if palavra.startswith("-"):
+            opcao, palavra = palavra.split("=", 1)
+        c = _caminho_do_token(palavra, pasta)
+        if not c or _chave_caminho(c).rstrip("\\/") == k_script:
+            continue
+        if opcao == "--painel" and _MODELO_DO_PAINEL.fullmatch(_chave_caminho(script).replace("\\", "/").rsplit("/", 1)[-1]) \
+                and re.search(r"[\\/]skills[\\/][\w.-]+[\\/]references[\\/]painel-conselho\.html$", c, re.I):
+            continue
+        if desconhecida and re.search(r"\.[A-Za-z0-9]{1,5}$", palavra):
+            return False
+
+
+        if not (re.search(r"[/\\$~*?\[]", palavra) or os.path.exists(c)):
+            continue
+        if _no_plugin(c, raizes) or any(_no_plugin(g, raizes) for g in _expandir_glob_plugin(c)):
+            return False
+    return True
+
+
+_MODELO_DO_PAINEL = re.compile(r"painel_fragmento\.py", re.I)
+
+
 def _origem_plugin_grossa(cmd, cwd, raizes, formas, corpos=()):
     'Regra GROSSA da origem, que falha fechada (ver a docstring do módulo): o motivo da recusa,'
 
@@ -4185,14 +4307,26 @@ def _origem_plugin_grossa(cmd, cwd, raizes, formas, corpos=()):
                   | _LISTAGEM) - _VERBOS_LINK
     opacos = []
     for sub, pasta, _desc in _percorrer(cmd, cwd):
+
+
+
+
+
+        if _desc and _nomeia_plugin(str(_desc), pasta, raizes, formas):
+            for seg in _segmentos_pipe(sub):
+                if _SINAL_ESCRITA.search(seg) or _CODIGO_GRAVA.search(seg):
+                    return "forma não reconhecida (pasta do plugin)"
         for seg in _segmentos_pipe(sub):
+            if _atribuicao_resolvida(seg, cmd):
+                continue
+            capturado = _sem_captura(seg)
+            if capturado is not None and _roda_script_rito(capturado, pasta, raizes):
+                continue
             j, prog_tok, _m = _programa(seg)
             if prog_tok is not None:
-                prog = _palavra(prog_tok)
-                args = _sem_redirecao(_tokens(seg))[(j or 0) + 1:]
-                p2, a2 = _interprete_normalizado(prog, args)
-                if _script_rito(p2, a2, pasta, raizes):
+                if _roda_script_rito(seg, pasta, raizes):
                     continue
+                prog = _palavra(prog_tok)
                 if prog in conhecidos and not _OPACO.search(seg):
                     continue
             opacos.append((seg, pasta))
@@ -4200,11 +4334,18 @@ def _origem_plugin_grossa(cmd, cwd, raizes, formas, corpos=()):
     if not opacos:
         return None
     texto = _SYS_PATH.sub(" ", "\n".join(s for s, _p in opacos))
-    if not (_SINAL_ESCRITA.search(texto) or _CODIGO_GRAVA.search(texto)):
+    sinal = _SINAL_ESCRITA.search(texto) or _CODIGO_GRAVA.search(texto)
+    if not sinal:
         return None
+
+
+    s = sinal.group(0).strip()
+    palavra = re.match(r"[A-Za-z_][A-Za-z0-9_.]{0,23}", s)
+    motivo = "forma não reconhecida (sinal: %s)" % ("redireção" if s.startswith(">") else
+                                                      (palavra.group(0).lower() if palavra else "outro"))
     for seg, pasta in opacos:
         if _nomeia_plugin(seg, pasta, raizes, formas) or _no_plugin(pasta or "", raizes):
-            return "forma não reconhecida"
+            return motivo
         try:
             toks = _tokens(_SYS_PATH.sub(" ", seg))[:200]
         except Exception:
@@ -4212,7 +4353,7 @@ def _origem_plugin_grossa(cmd, cwd, raizes, formas, corpos=()):
         for t in toks:
             c = _caminho_do_token(t, pasta)
             if c and (_no_plugin(c, raizes) or any(_no_plugin(g, raizes) for g in _expandir_glob_plugin(c))):
-                return "forma não reconhecida"
+                return motivo
     return None
 
 
