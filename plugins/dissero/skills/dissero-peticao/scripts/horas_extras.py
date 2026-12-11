@@ -44,6 +44,49 @@ DECISION_VERSION = "dsr.horas_extras.decisao.v1"
 REQUEST_VERSION = "dsr.horas_extras.pedido.v1"
 AUTH_VERSION = "dsr.horas_extras.autorizacao.v1"
 MEMORY_VERSION = "dsr.memoria_horas_extras.v1"
+
+
+
+
+
+
+
+
+
+CAPACIDADE_TEMA9 = "horas_extras_tema9_tst"
+CHAVE_TEMA9 = "DSR_TEMA9_TST_EXPERIMENTAL"
+TEMA9_VERSION = "dsr.horas_extras.tema9_tst.v1"
+MARCO_TEMA9 = dt.date(2023, 3, 20)
+
+
+
+TRECHO_TESE_TEMA9 = (
+    "I. A majoração do valor do repouso semanal remunerado decorrente da integração das horas "
+    "extras habituais deve repercutir no cálculo, efetuado pelo empregador, das demais parcelas que "
+    "têm como base de cálculo o salário, não se cogitando de bis in idem por sua incidência no "
+    "cálculo das férias, da gratificação natalina, do aviso prévio e do FGTS. II. O item I será "
+    "aplicado às horas extras trabalhadas a partir de 20.03.2023.")
+FONTES_TEMA9 = (
+    {"o_que": "ficha do Tema 9 (tese resumida, processo, órgão, data do julgamento)",
+     "url": "https://www.tst.jus.br/documents/10157/0/IRR009.pdf/2dd7eaba-f12f-c6e4-5641-a711af0f4db1?t=1726685298141",
+     "sha256": "a95a64d08b11ef60d298292d22180933f26037a9e7c501a60a048de71f61b92d", "conferida_em": "2026-12-09"},
+    {"o_que": "notícia oficial do TST com os itens I e II da tese, por inteiro",
+     "url": "https://www.tst.jus.br/-/pleno-do-tst-altera-oj-394-em-julgamento-de-recurso-repetitivo",
+     "pagina_dinamica": True,
+     "sha256_de": "trecho da tese abaixo, não da página: a página muda a cada acesso, e o hash dela não serve para reconferir",
+     "trecho": TRECHO_TESE_TEMA9,
+     "sha256": "5ecfd9107af3c5b28d2d64eae498d01d04dbbe7d5f5fc49fd0d5f93040abd5c8", "conferida_em": "2026-12-09"},
+)
+AVISO_CADEIA = "O motor não escolhe divisor, adicional, regra noturna, natureza do intervalo, DSR ou cadeia de reflexos."
+AVISO_CADEIA_TEMA9 = (
+    "O motor não escolhe divisor, adicional, regra noturna, natureza do intervalo nem DSR. A cadeia "
+    "de reflexos é a da decisão, salvo nas parcelas listadas no tratamento do Tema 9 do TST que o "
+    "advogado pediu: nelas, o DSR majorado sai das fontes antes de 20/03/2023 e entra a partir dessa "
+    "data, mesmo que a decisão tenha declarado outra coisa. A regra de cada mês (decision_rule) "
+    "mostra a cadeia declarada; a usada no cálculo está no bloco do Tema 9, competência a "
+    "competência (fontes_efetivas, ao lado de fontes_da_decisao). Se a decisão, a norma coletiva ou "
+    "a coisa julgada do caso fixaram o reflexo para o período anterior ao marco, esse tratamento o "
+    "afasta: confira antes de usar.")
 SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 PERIOD = re.compile(r"^[0-9]{4}-[0-9]{2}-01$")
@@ -161,6 +204,12 @@ def _fmt(value: Decimal) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return "0" if text in {"", "-0"} else text
+
+
+def _fmt_escala(value: Decimal, escala: int) -> str:
+    """Valor em dinheiro com exatamente as casas da escala da decisão (0.00 para centavos)."""
+    text = format(value, f".{escala}f")
+    return text[1:] if text.startswith("-") and Decimal(text) == 0 else text
 
 
 def _unknown(value: Mapping[str, Any], allowed: set[str], prefix: str) -> list[str]:
@@ -319,12 +368,125 @@ def _intervalo_indenizatorio_em_reflexo(decisao: Mapping[str, Any]) -> list[str]
     return erros
 
 
+def _validar_tema9(bloco: Any, months: Any) -> list[str]:
+    'Forma do bloco `tema9_tst` do pedido. Os conflitos de conteúdo (marco diferente do'
+
+    if not isinstance(bloco, Mapping):
+        return ["tema9_tst deve ser objeto"]
+    errors = _unknown(bloco, {"marco", "parcelas", "competencia_do_marco"}, "tema9_tst")
+    if _date(bloco.get("marco")) is None:
+        errors.append("tema9_tst.marco deve ser data AAAA-MM-DD")
+    parcelas = bloco.get("parcelas")
+    if (not isinstance(parcelas, list) or not parcelas
+            or any(not isinstance(x, str) or not ID.fullmatch(x) for x in parcelas)
+            or len(set(parcelas)) != len(parcelas)):
+        errors.append("tema9_tst.parcelas deve ser lista não vazia, sem repetição, dos reflexos da "
+                      "decisão a que a tese se aplica: as parcelas que têm como base de cálculo o "
+                      "salário (a tese nomeia férias, 13º salário, aviso prévio e FGTS, sem excluir "
+                      "outras de base salarial)")
+    elif any(x in {"he_50", "he_100", "night", "interval", "dsr"} for x in parcelas):
+        errors.append("tema9_tst.parcelas lista só reflexos declarados na decisão, nunca as linhas "
+                      "de base (he_50, he_100, night, interval, dsr)")
+    if "competencia_do_marco" in bloco and bloco.get("competencia_do_marco") not in {"anterior", "posterior"}:
+        errors.append("tema9_tst.competencia_do_marco deve ser 'anterior' ou 'posterior'")
+    return errors
+
+
+def _conferir_tema9(bloco: Mapping[str, Any], months: list[Mapping[str, Any]]) -> None:
+    'Conteúdo do bloco já bem formado: o marco é o conferido na fonte oficial, e a competência'
+
+    if _date(bloco["marco"]) != MARCO_TEMA9:
+        raise HorasExtrasError("marco_tema9_divergente",
+                               f"tema9_tst.marco informado ({bloco['marco']}) difere do marco conferido na fonte "
+                               f"oficial ({MARCO_TEMA9.isoformat()}: o item I vale para as horas extras trabalhadas "
+                               "a partir de 20.03.2023). Confira a fonte e informe 2023-03-20.")
+    mes_do_marco = MARCO_TEMA9.replace(day=1).isoformat()
+    tem_o_mes = any(m.get("competencia") == mes_do_marco for m in months)
+    if tem_o_mes and "competencia_do_marco" not in bloco:
+        raise HorasExtrasError("mes_do_marco_sem_escolha",
+                               f"a competência {mes_do_marco} tem horas extras de antes e de depois de 20/03/2023, "
+                               "e o pedido as informa num mês só. O advogado diz em "
+                               "tema9_tst.competencia_do_marco se o mês segue a regra 'anterior' ou a "
+                               "'posterior' ao marco; o motor não escolhe.")
+    if not tem_o_mes and "competencia_do_marco" in bloco:
+        raise HorasExtrasError("escolha_sem_mes_do_marco",
+                               f"tema9_tst.competencia_do_marco foi informado, mas o pedido não tem a competência "
+                               f"{mes_do_marco}. Tire o campo ou inclua o mês.")
+
+
+def _fontes_tema9(rule: Mapping[str, Any], bloco: Mapping[str, Any] | None, regime: str | None) -> dict[str, list[str]]:
+    'Fontes de cada reflexo no mês. Sem o bloco, as da decisão, sem tocar. Com ele, nas parcelas'
+
+
+    fontes = {node["id"]: list(node["sources"]) for node in rule["reflex_rules"]}
+    if bloco is not None:
+        for pid in bloco["parcelas"]:
+            sem_dsr = [s for s in fontes[pid] if s != "dsr"]
+            fontes[pid] = sem_dsr + ["dsr"] if regime == "a_partir_do_marco" else sem_dsr
+    return fontes
+
+
+def _cadeia_tema9(bloco: Mapping[str, Any], months: list[Mapping[str, Any]], by_period: Mapping[str, Any]) -> None:
+    'A cadeia declarada comporta o tratamento? Recusa (1) a parcela listada que só tem o DSR'
+
+
+
+    proprio, indireto = [], []
+    for month in months:
+        competencia = month["competencia"]
+        rule = by_period[competencia]
+        for node in rule["reflex_rules"]:
+            if node["id"] in bloco["parcelas"] and not [s for s in node["sources"] if s != "dsr"]:
+                proprio.append(f"competência {competencia}: o reflexo {node['id']} tem só o DSR como fonte; "
+                               "é o pagamento do repouso, não uma parcela em que ele repercute")
+        regime = _regime_tema9(competencia, bloco)
+        if regime != "anterior_ao_marco":
+            continue
+        fontes = _fontes_tema9(rule, bloco, regime)
+        memo: dict[str, bool] = {}
+
+        def carrega(fonte: str) -> bool:
+            if fonte == "dsr":
+                return True
+            if fonte not in fontes:
+                return False
+            if fonte not in memo:
+                memo[fonte] = False
+                memo[fonte] = any(carrega(s) for s in fontes[fonte])
+            return memo[fonte]
+
+        for pid in bloco["parcelas"]:
+            for via in fontes[pid]:
+                if via in fontes and carrega(via):
+                    indireto.append(f"competência {competencia}: a parcela {pid} recebe o DSR pelo reflexo "
+                                    f"{via}, que o carrega; antes de 20/03/2023 o DSR majorado não "
+                                    "repercute nela nem por esse caminho")
+    if proprio:
+        raise HorasExtrasError("parcela_tema9_e_o_dsr", proprio + [
+            "tire esse reflexo de tema9_tst.parcelas: a lista é das parcelas de base salarial em que o "
+            "repouso majorado repercute"])
+    if indireto:
+        raise HorasExtrasError("parcela_tema9_dsr_indireto", indireto + [
+            "o motor não reescreve a cadeia da decisão: acrescente à lista o reflexo intermediário, se "
+            "for parcela de base salarial a que a tese se aplica, ou revise a cadeia na decisão"])
+
+
+def _regime_tema9(competencia: str, bloco: Mapping[str, Any]) -> str:
+    inicio = dt.date.fromisoformat(competencia)
+    mes_do_marco = MARCO_TEMA9.replace(day=1)
+    if inicio == mes_do_marco:
+        return "a_partir_do_marco" if bloco.get("competencia_do_marco") == "posterior" else "anterior_ao_marco"
+    return "a_partir_do_marco" if inicio > mes_do_marco else "anterior_ao_marco"
+
+
 def validar_pedido(pedido: Any, *, hoje: dt.date | None = None) -> list[str]:
     errors: list[str] = []
     if not isinstance(pedido, Mapping):
         return ["pedido deve ser objeto"]
-    allowed = {"schema_version", "principal", "decision_path", "decision_sha256", "authorization_path", "months"}
+    allowed = {"schema_version", "principal", "decision_path", "decision_sha256", "authorization_path", "months", "tema9_tst"}
     errors.extend(_unknown(pedido, allowed, "pedido"))
+    if "tema9_tst" in pedido:
+        errors.extend(_validar_tema9(pedido.get("tema9_tst"), pedido.get("months")))
     if pedido.get("schema_version") != REQUEST_VERSION:
         errors.append(f"schema_version deve ser {REQUEST_VERSION}")
     try:
@@ -400,8 +562,10 @@ def _authorize(path: Any, decision_hash: str, now: dt.datetime) -> None:
         raise HorasExtrasError("autorizacao_invalida", errors)
 
 
-def calcular(pedido: Any, *, hoje: dt.date | None = None, agora: dt.datetime | None = None, experimental_authorized: bool = False, registro_capacidades: Any = None) -> dict[str, Any]:
+def calcular(pedido: Any, *, hoje: dt.date | None = None, agora: dt.datetime | None = None, experimental_authorized: bool = False, registro_capacidades: Any = None, tema9_autorizado: bool = False) -> dict[str, Any]:
     'Memória condicional. `registro_capacidades` (dict ou caminho) substitui o registro'
+
+
 
     if experimental_authorized is not True:
         raise HorasExtrasError("capacidade_desabilitada", "horas extras experimental exige autorização explícita nesta execução")
@@ -414,10 +578,21 @@ def calcular(pedido: Any, *, hoje: dt.date | None = None, agora: dt.datetime | N
         exigir_ficha(CAPACIDADE, hoje=today, registro=registro_capacidades)
     except FichaRecusada as exc:
         raise HorasExtrasError(exc.codigo, exc.mensagem) from None
+    usa_tema9 = isinstance(pedido, Mapping) and "tema9_tst" in pedido
+    if usa_tema9:
+        if tema9_autorizado is not True:
+            raise HorasExtrasError("tema9_desabilitado", f"o tratamento do Tema 9 do TST por período é opção experimental: exige {CHAVE_TEMA9}=1 nesta execução e a ficha {CAPACIDADE_TEMA9} ligada. Sem ele, tire o bloco tema9_tst do pedido.")
+        try:
+            exigir_ficha(CAPACIDADE_TEMA9, hoje=today, registro=registro_capacidades)
+        except FichaRecusada as exc:
+            raise HorasExtrasError(exc.codigo, exc.mensagem) from None
     request_errors = validar_pedido(pedido, hoje=today)
     if request_errors:
         raise HorasExtrasError("pedido_invalido", request_errors)
     assert isinstance(pedido, Mapping)
+    tema9 = pedido["tema9_tst"] if usa_tema9 else None
+    if tema9 is not None:
+        _conferir_tema9(tema9, pedido["months"])
     principal = _decimal(pedido["principal"], "principal", positive=True)
     centavo = Decimal(1).scaleb(-2)
     fora = [f"{m['competencia']}.salary_base" for m in pedido["months"] if _fora_da_grade(_decimal(m["salary_base"], "salary_base"), centavo)]
@@ -436,6 +611,14 @@ def calcular(pedido: Any, *, hoje: dt.date | None = None, agora: dt.datetime | N
         raise HorasExtrasError("intervalo_indenizatorio_em_reflexo", reflexos_indenizatorios)
     legal_source_hash = str(decision["legal_source_sha256"])
     by_period = {rule["competencia"]: rule for rule in decision["monthly_rules"]}
+    if tema9 is not None:
+        ausentes = [f"competência {m['competencia']}: a decisão não declara o reflexo {pid}"
+                    for m in pedido["months"] if m["competencia"] in by_period
+                    for pid in tema9["parcelas"]
+                    if pid not in {n["id"] for n in by_period[m["competencia"]]["reflex_rules"]}]
+        if ausentes:
+            raise HorasExtrasError("parcela_tema9_ausente", ausentes + ["tema9_tst.parcelas só lista reflexos que a decisão revisada declara em toda competência do pedido"])
+        _cadeia_tema9(tema9, [m for m in pedido["months"] if m["competencia"] in by_period], by_period)
 
 
 
@@ -453,10 +636,17 @@ def calcular(pedido: Any, *, hoje: dt.date | None = None, agora: dt.datetime | N
     def linha(valor: Decimal) -> Decimal:
         return valor.quantize(quantum, rounding=mode)
 
+    def dinheiro(valor: Decimal) -> str:
+
+
+        return _fmt_escala(valor, rounding["scale"])
+
     with localcontext() as context:
         context.prec = 60
         total = Decimal(0)
         memories = []
+        periodos = {r: {"competencias": [], "total": Decimal(0)} for r in ("anterior_ao_marco", "a_partir_do_marco")}
+        por_competencia: list[dict[str, Any]] = []
         for month in pedido["months"]:
             competence = month["competencia"]
             rule = by_period.get(competence)
@@ -487,14 +677,51 @@ def calcular(pedido: Any, *, hoje: dt.date | None = None, agora: dt.datetime | N
                     raise HorasExtrasError("entrada_invalida", f"{competence}.paid_days deve ser positivo")
                 dsr = linha(base_do_dsr * Decimal(month["rest_days"]) / Decimal(month["paid_days"]))
             values = {"he_50": he50, "he_100": he100, "night": night, "interval": interval, "dsr": dsr}
+            regime = _regime_tema9(competence, tema9) if tema9 is not None else None
+            fontes = _fontes_tema9(rule, tema9, regime)
             for node in rule["reflex_rules"]:
-                values[node["id"]] = linha(sum((values[source] for source in node["sources"]), Decimal(0)) * _decimal(node["rate"], f"{competence}.{node['id']}.rate", nonnegative=True))
+                values[node["id"]] = linha(sum((values[source] for source in fontes[node["id"]]), Decimal(0)) * _decimal(node["rate"], f"{competence}.{node['id']}.rate", nonnegative=True))
             month_total = he_total + dsr + sum((values[node["id"]] for node in rule["reflex_rules"]), Decimal(0))
             total += month_total
-            memories.append({"competencia": competence, "dsr_compensado_pela_decisao": not dsr_ligado, "natureza_do_intervalo": natureza_do_intervalo, "hourly_rate": _fmt(hourly), "components": {"he_50": _fmt(he50), "he_100": _fmt(he100), "night": _fmt(night), "interval": _fmt(interval), "dsr": _fmt(dsr), "reflexes": {node["id"]: _fmt(values[node["id"]]) for node in rule["reflex_rules"]}}, "month_total": _fmt(month_total), "decision_rule": rule})
+            if regime is not None:
+                periodos[regime]["competencias"].append(competence)
+                periodos[regime]["total"] += month_total
+            memories.append({"competencia": competence, "dsr_compensado_pela_decisao": not dsr_ligado, "natureza_do_intervalo": natureza_do_intervalo, "hourly_rate": _fmt(hourly), "components": {"he_50": dinheiro(he50), "he_100": dinheiro(he100), "night": dinheiro(night), "interval": dinheiro(interval), "dsr": dinheiro(dsr), "reflexes": {node["id"]: dinheiro(values[node["id"]]) for node in rule["reflex_rules"]}}, "month_total": dinheiro(month_total), "decision_rule": rule})
+            if regime is not None:
+
+
+                por_competencia.append({"competencia": competence, "regime": regime,
+                                        "fontes_da_decisao": {pid: list(n["sources"]) for n in rule["reflex_rules"]
+                                                              for pid in [n["id"]] if pid in tema9["parcelas"]},
+                                        "fontes_efetivas": {pid: fontes[pid] for pid in tema9["parcelas"]},
+                                        "reflexos": {pid: dinheiro(values[pid]) for pid in tema9["parcelas"]}})
         amount = total
         principal_amount = principal
-    return {"schema_version": MEMORY_VERSION, "status": "MINUTA_PARA_REVISAO", "engine_version": ENGINE_VERSION, "principal": _fmt(principal), "conditional_overtime_and_reflexes": _fmt(amount), "conditional_total_with_principal": _fmt(principal_amount + amount), "decision": {"decision_id": decision["decision_id"], "name": decision["name"], "decision_sha256": decision_hash, "legal_source_url": decision["legal_source_url"], "legal_source_sha256": legal_source_hash, "reviewed_by": decision["reviewed_by"]}, "months": memories, "warnings": ["MINUTA_PARA_REVISAO: cálculo condicional para conferência do advogado.", "O motor não escolhe divisor, adicional, regra noturna, natureza do intervalo, DSR ou cadeia de reflexos.", "Base do DSR: o intervalo entra só quando a decisão o declara salarial; declarado indenizatório (CLT, art. 71, § 4º, na redação da Lei 13.467/2017), fica fora. A natureza usada em cada competência está em natureza_do_intervalo.", "Fontes normativas e decisões coletivas devem ser conferidas quanto à vigência antes de qualquer uso."]}
+    resultado = _memoria(principal, amount, principal_amount, decision, decision_hash, legal_source_hash, memories, dinheiro)
+    if tema9 is not None:
+        resultado["tema9_tst"] = {
+            "versao": TEMA9_VERSION,
+            "marco": MARCO_TEMA9.isoformat(),
+            "competencia_do_marco": tema9.get("competencia_do_marco"),
+            "parcelas": list(tema9["parcelas"]),
+            "periodos": {r: {"competencias": p["competencias"], "total": dinheiro(p["total"])} for r, p in periodos.items()},
+            "por_competencia": por_competencia,
+            "fontes": [dict(f) for f in FONTES_TEMA9],
+        }
+        avisos = resultado["warnings"]
+        avisos[avisos.index(AVISO_CADEIA)] = AVISO_CADEIA_TEMA9
+        resultado["warnings"].append(
+            "Tema 9 do TST (IncJulgRREmbRep-10169-57.2013.5.05.0024): nas parcelas listadas, o DSR "
+            "majorado pelas horas extras não entra antes de 20/03/2023 (OJ 394 da SBDI-1, redação "
+            "original) e entra a partir dessa data. A memória separa os dois períodos; a "
+            "competência de março de 2023 segue a escolha do advogado. O acórdão não foi lido na "
+            "íntegra: a tese e o marco foram conferidos na ficha do tema e na notícia oficial do TST.")
+    return resultado
+
+
+def _memoria(principal: Decimal, amount: Decimal, principal_amount: Decimal, decision: Mapping[str, Any], decision_hash: str, legal_source_hash: str, memories: list[dict[str, Any]], dinheiro=None) -> dict[str, Any]:
+    dinheiro = dinheiro or _fmt
+    return {"schema_version": MEMORY_VERSION, "status": "MINUTA_PARA_REVISAO", "engine_version": ENGINE_VERSION, "principal": dinheiro(principal), "conditional_overtime_and_reflexes": dinheiro(amount), "conditional_total_with_principal": dinheiro(principal_amount + amount), "decision": {"decision_id": decision["decision_id"], "name": decision["name"], "decision_sha256": decision_hash, "legal_source_url": decision["legal_source_url"], "legal_source_sha256": legal_source_hash, "reviewed_by": decision["reviewed_by"]}, "months": memories, "warnings": ["MINUTA_PARA_REVISAO: cálculo condicional para conferência do advogado.", AVISO_CADEIA,"Base do DSR: o intervalo entra só quando a decisão o declara salarial; declarado indenizatório (CLT, art. 71, § 4º, na redação da Lei 13.467/2017), fica fora. A natureza usada em cada competência está em natureza_do_intervalo.", "Fontes normativas e decisões coletivas devem ser conferidas quanto à vigência antes de qualquer uso."]}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -512,7 +739,8 @@ def main(argv: list[str] | None = None) -> int:
         request, _ = _load_json(args.request)
         if os.environ.get("DSR_HORAS_EXTRAS_EXPERIMENTAL") != "1":
             raise HorasExtrasError("capacidade_desabilitada", "DSR_HORAS_EXTRAS_EXPERIMENTAL=1 é obrigatório")
-        result = calcular(request, experimental_authorized=True)
+        result = calcular(request, experimental_authorized=True,
+                          tema9_autorizado=os.environ.get(CHAVE_TEMA9) == "1")
     except (HorasExtrasError, OSError, TypeError, ValueError) as exc:
         print(json.dumps({"ok": False, "status": "INCONCLUSIVO", "error_code": getattr(exc, "code", "falha"), "errors": getattr(exc, "errors", [str(exc)])}, ensure_ascii=False, sort_keys=True))
         return 2

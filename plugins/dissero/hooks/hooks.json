@@ -6,7 +6,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/gate_licenca.sh\"",
-            "timeout": 15
+            "timeout": 30
           },
           {
             "type": "command",
@@ -33,7 +33,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/gate_licenca.sh\"",
-            "timeout": 15
+            "timeout": 30
           },
           {
             "type": "command",
@@ -52,7 +52,7 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/gate_sigilo.sh\"",
-            "timeout": 15
+            "timeout": 30
           }
         ],
         "matcher": ""
@@ -132,6 +132,18 @@
         ]
       }
     ],
+    "PostToolUse": [
+      {
+        "matcher": "Task|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/gate_sigilo.sh\" pos",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [
@@ -139,6 +151,17 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/gate_entrega_subagente.sh\"",
             "timeout": 40
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/gate_sigilo.sh\" fim",
+            "timeout": 30
           }
         ]
       }

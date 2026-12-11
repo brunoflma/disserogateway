@@ -529,7 +529,7 @@ _DOCS_RX = re.compile(r"\(Doc\.\s*([\d,\s]+)\)")
 _QUEM_CONFERE = ("Quem resolve: qualquer pessoa da banca confere, entrando com o próprio login; "
                  "quem encerra é o titular da banca ou quem abriu a conferência. Como: "
                  "peça ao Dissero, na conversa, a conferência dos julgados; ela abre na "
-                 "página Minha banca, em Conferência dos julgados, com o endereço oficial de "
+                 "página Minha banca, em Conferência das citações, com o endereço oficial de "
                  "cada um. Ali, quem confere marca cada julgado como «Confere» ou «Não "
                  "confere», com o motivo, ou o deixa pendente; os que a máquina já conferiu na "
                  "fonte vêm marcados como «Confere», para ratificar. Enquanto a conferência "
@@ -596,7 +596,7 @@ _REGRAS_REGISTRO = (
      "Quem resolve: qualquer pessoa da banca. Como: traga à conversa com o Dissero o inteiro "
      "teor do julgado (o PDF baixado do tribunal ou a cópia dos autos), para que a pesquisa o "
      "guarde na Relação; a conferência do julgado continua sendo feita no Minha banca, em "
-     "Conferência dos julgados. Depois, confira a peça de novo. A transcrição em si não "
+     "Conferência das citações. Depois, confira a peça de novo. A transcrição em si não "
      "precisa mudar; se o trecho for resumo seu, e não transcrição, tire-o das aspas e da "
      "caixa."),
     (re.compile(r"^L24 .*NÃO guardou teor"),

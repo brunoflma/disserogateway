@@ -94,8 +94,21 @@ def _frase_em(gn, tn):
     return False
 
 
-def _casa(gatilho, tn, raizes_texto):
-    """Frase exata (sem acento/caixa) OU sequência de raízes das palavras do gatilho no texto."""
+def _posicoes(raizes_texto):
+    '{raiz: [posições no texto]}: montado uma vez por pedido, para `_casa` só comparar a sequência'
+
+    pos = {}
+    for i, r in enumerate(raizes_texto):
+        pos.setdefault(r, []).append(i)
+    return pos
+
+
+def _casa(gatilho, tn, raizes_texto, posicoes=None):
+    'Frase exata (sem acento/caixa) OU sequência de raízes das palavras do gatilho no texto.'
+
+
+
+
     gn = _norm(gatilho)
     if _frase_em(gn, tn):
         return True
@@ -103,6 +116,8 @@ def _casa(gatilho, tn, raizes_texto):
     if not rg:
         return False
     n = len(rg)
+    if posicoes is not None:
+        return any(raizes_texto[i:i + n] == rg for i in posicoes.get(rg[0], ()))
     return any(raizes_texto[i:i + n] == rg for i in range(len(raizes_texto) - n + 1))
 
 
@@ -431,10 +446,11 @@ def rotear_por_tpu(assuntos, classe, modulos, replica, cnj=None, ente_publico=Fa
 def rotear(texto, modulos, prefs):
     tn = " " + _norm(texto) + " "
     rt = _raizes(texto)
+    pos = _posicoes(rt)
     cands, descartadas = [], []
     for mid, m in modulos.items():
         pref = prefs.get(mid, "auto")
-        acertos = [g for g in m["gatilhos"] if _casa(g, tn, rt)]
+        acertos = [g for g in m["gatilhos"] if _casa(g, tn, rt, pos)]
         if pref == "desligada":
             if acertos:
                 descartadas.append({"area": mid, "motivo": "desligada no perfil", "gatilhos": acertos})
@@ -444,7 +460,7 @@ def rotear(texto, modulos, prefs):
         cen = []
         for c in m["cenarios"]:
             palavras = list(c.get("palavras") or []) + [c["instituto"]]
-            bate = any(_casa(p, tn, rt) for p in palavras if p)
+            bate = any(_casa(p, tn, rt, pos) for p in palavras if p)
             cen.append({"instituto": c["instituto"], "cenario": c["cenario"], "casou": bate})
         cen.sort(key=lambda x: (not x["casou"], x["cenario"]))
 

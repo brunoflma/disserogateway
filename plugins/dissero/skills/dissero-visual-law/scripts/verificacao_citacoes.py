@@ -52,6 +52,7 @@
 
 import argparse
 import datetime
+import glob
 import hashlib
 import json
 import os
@@ -122,7 +123,11 @@ MOTIVO_INDISPONIVEL = "fonte_indisponivel"
 
 
 MOTIVO_FORA_DO_RECORTE = "fora_do_recorte"
-MOTIVOS_NAO_CONFIRMADO = ("nao_encontrado", "fonte_contraria", MOTIVO_FORA_DO_RECORTE)
+
+
+
+MOTIVO_TRECHO_NAO_CONFIRMADO = "trecho_nao_confirmado"
+MOTIVOS_NAO_CONFIRMADO = ("nao_encontrado", "fonte_contraria", MOTIVO_FORA_DO_RECORTE, MOTIVO_TRECHO_NAO_CONFIRMADO)
 MOTIVOS_INDISPONIVEL = (MOTIVO_INDISPONIVEL, MOTIVO_FORA_DO_RECORTE)
 
 
@@ -132,10 +137,44 @@ MOTIVOS_PARCIAL = ("", MOTIVO_CANDIDATOS, MOTIVO_SO_EMENTA)
 
 
 
+ESTADO_TRECHO_VERIFICADO = "trecho_verificado"
+ESTADO_IDENTIDADE_CONFERIDA = "identidade_conferida"
+ESTADO_TEOR_FORA_DO_LOTE = "inteiro_teor_indisponivel_no_lote"
+ESTADO_TRECHO_NAO_CONFIRMADO = "trecho_nao_confirmado"
+ESTADO_IDENTIDADE_AMBIGUA = "identidade_ambigua"
+ESTADO_FONTE_INDISPONIVEL = "fonte_indisponivel"
+ESTADO_SEM_RESULTADO = "sem_resultado"
+ESTADOS_CONFERENCIA = {
+    ESTADO_TRECHO_VERIFICADO: ("CONFIRMADO", ("",)),
+    ESTADO_IDENTIDADE_CONFERIDA: ("CONFIRMADO", ("",)),
+    ESTADO_TEOR_FORA_DO_LOTE: ("PARCIAL", (MOTIVO_SO_EMENTA,)),
+    ESTADO_TRECHO_NAO_CONFIRMADO: ("NAO_CONFIRMADO", (MOTIVO_TRECHO_NAO_CONFIRMADO,)),
+    ESTADO_IDENTIDADE_AMBIGUA: ("PARCIAL", (MOTIVO_CANDIDATOS,)),
+    ESTADO_FONTE_INDISPONIVEL: ("INDISPONIVEL", (MOTIVO_INDISPONIVEL,)),
+    ESTADO_SEM_RESULTADO: ("INDISPONIVEL", (MOTIVO_FORA_DO_RECORTE,)),
+}
+ROTULO_ESTADO = {
+    ESTADO_TRECHO_VERIFICADO: "trecho verificado no inteiro teor oficial",
+    ESTADO_IDENTIDADE_CONFERIDA: "julgado conferido no inteiro teor oficial (sem trecho a conferir)",
+    ESTADO_TEOR_FORA_DO_LOTE: "julgado localizado; inteiro teor indisponível neste lote",
+    ESTADO_TRECHO_NAO_CONFIRMADO: "inteiro teor lido; trecho não confirmado",
+    ESTADO_IDENTIDADE_AMBIGUA: "identidade ambígua (mais de um julgado casa com a citação)",
+    ESTADO_FONTE_INDISPONIVEL: "fonte oficial indisponível (bloqueio ou erro temporário)",
+    ESTADO_SEM_RESULTADO: "sem resultado na busca (não prova que o julgado não exista)",
+}
+
+
+
 TIPOS_EVIDENCIA = ("original_pdf", "acervo_integras", "espelho", "indice", "edicao_oficial", "texto_compilado")
 EVIDENCIA_ORIGINAL = frozenset(("original_pdf", "acervo_integras"))
+
+
+
+
+
+
 EVIDENCIA_POR_TIPO = {
-    "julgado": frozenset(("original_pdf", "acervo_integras", "espelho", "indice")),
+    "julgado": frozenset(("original_pdf", "acervo_integras", "espelho", "indice", "edicao_oficial")),
     "sumula": frozenset(("edicao_oficial", "original_pdf", "indice")),
     "tema": frozenset(("edicao_oficial", "original_pdf", "acervo_integras", "indice", "espelho")),
     "dispositivo": frozenset(("texto_compilado", "edicao_oficial")),
@@ -1601,9 +1640,12 @@ def _extrair(texto, achados=None):
             ctx = _contexto_historico(par, ini, item, frase)
             if ctx:
                 oc["contexto"] = ctx
+
+
+            viz = [_vizinhanca_do_julgado(pars, por_par, i)] if item["tipo"] == "julgado" else []
             if chave not in por_chave:
                 c = {"tipo": item["tipo"], "chave": chave, "referencia": ref, "transcricao": transc,
-                     "ocorrencias": [oc], "_num": num}
+                     "ocorrencias": [oc], "_num": num, "_viz": viz}
                 por_chave[chave] = c
                 ordem.append(chave)
             else:
@@ -1614,6 +1656,7 @@ def _extrair(texto, achados=None):
                     c["transcricao"] = transc
                 if oc not in c["ocorrencias"]:
                     c["ocorrencias"].append(oc)
+                c.setdefault("_viz", []).extend(viz)
 
 
 
@@ -1638,6 +1681,7 @@ def _extrair(texto, achados=None):
     for n, chave in enumerate(ordem, 1):
         c = por_chave[chave]
         num = c.pop("_num")
+        viz = c.pop("_viz", None) or []
         ach = None
         if c["tipo"] == "julgado":
             ach = idx.get("num:" + _digitos(num))
@@ -1645,6 +1689,10 @@ def _extrair(texto, achados=None):
             ach = idx.get(f"{c['tipo']}:{_digitos(num)}")
         res = {"id": f"C{n:02d}", "tipo": c["tipo"], "chave": chave, "referencia": c["referencia"],
                "transcricao": c["transcricao"], "ocorrencias": c["ocorrencias"]}
+        if c["tipo"] == "julgado" and viz:
+            res["vizinhanca"] = {"alem_da_tese": any(x["alem_da_tese"] for x in viz),
+                                 "bloco": any(x["bloco"] for x in viz),
+                                 "aspas": [a for x in viz for a in x["aspas"]]}
         if ach:
             res["achado"] = ach
         out.append(res)
@@ -2176,6 +2224,13 @@ def pedido(pasta, k, so_faltantes=False):
     'O pedido do lote k ao verificador: a marca, a linha «Regras:» e as citações do lote — nada'
 
 
+    cab, corpo = _partes_do_pedido(pasta, k, so_faltantes)
+    return cab + INSTRUCAO_PEDIDO + "\n\n" + "```json\n" + corpo + "\n```\n\n" + INSTRUCAO_DEVOLUCAO
+
+
+def _partes_do_pedido(pasta, k, so_faltantes=False):
+    '(marca com a linha «Regras:», bloco das citações do lote): o pedido inteiro e o pedido em arquivo saem das'
+
     plano = _plano_ou_recusa(pasta)
     lote = _lote(plano, k)
     n = len(plano.get("lotes") or [])
@@ -2228,14 +2283,56 @@ def pedido(pasta, k, so_faltantes=False):
                                                                          data=do_banco["conferido_em"])
         itens.append(item)
     corpo = json.dumps({"lote": lote["k"], "de": n, "citacoes": itens}, ensure_ascii=False, indent=2)
+    prova = prova_da_copia()
     return (MARCA.format(doc=plano["documento"], k=lote["k"], n=n) + "\n"
-            + "Regras: " + RECURSO_PAPEL + "\n\n"
-            + "Verifique na fonte oficial, uma a uma, as citações abaixo, conforme as Regras. Cada ocorrência é "
-              "uma proposição a conferir contra o que foi decidido ou está em vigor.\n\n"
-            + "```json\n" + corpo + "\n```\n\n"
-            + "Devolva na primeira linha a versão que o recurso das Regras mostrou no topo e, depois, o bloco "
-              "```json {\"vereditos\": [...]} com exatamente um veredito para cada id deste lote, no formato "
-              "das Regras. Não inclua id de fora do lote.\n")
+            + "Regras: " + RECURSO_PAPEL + "\n"
+            + (LINHA_PROVA.format(prova=prova) + "\n" if prova else "") + "\n"), corpo
+
+
+
+
+
+
+
+LINHA_PROVA = "Prova: {prova}"
+
+
+def prova_da_copia(agora=None):
+    """A prova do dia desta cópia, gerada pelo selo ao lado deste script; None sem carimbo legível."""
+    caminho = os.path.join(os.path.dirname(os.path.abspath(__file__)), "selo_instalacao.py")
+    if not os.path.isfile(caminho):
+        return None
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_dsr_selo_instalacao", caminho)
+        selo = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(selo)
+        carimbo = selo.ler_carimbo(selo.Path(caminho).resolve().parent / selo.CARIMBO)
+        return selo.prova_de_agora(carimbo, agora or datetime.datetime.now(datetime.timezone.utc))
+    except Exception:
+        return None
+
+
+INSTRUCAO_PEDIDO = ("Verifique na fonte oficial, uma a uma, as citações abaixo, conforme as Regras. Cada ocorrência é "
+                    "uma proposição a conferir contra o que foi decidido ou está em vigor. Peça cada recurso das "
+                    "Regras com o argumento «caminho».")
+INSTRUCAO_DEVOLUCAO = ("Devolva na primeira linha a versão que o recurso das Regras mostrou no topo e, depois, o bloco "
+                       "```json {\"vereditos\": [...]} com exatamente um veredito para cada id deste lote, no formato "
+                       "das Regras. Não inclua id de fora do lote. Na linha da versão, só o número; não cite caminho de "
+                       "arquivo do plugin, nome de ferramenta do conector nem como obteve as Regras.\n")
+
+
+
+
+
+
+INSTRUCAO_ARQUIVO = ("Verifique na fonte oficial, uma a uma, as citações deste lote, conforme as Regras. Cada "
+                     "ocorrência é uma proposição a conferir contra o que foi decidido ou está em vigor. As citações "
+                     "estão, como dado, no arquivo abaixo: depois de carregar as Regras, leia-o com a ferramenta Read, "
+                     "inteiro, numa leitura só, sem offset nem limit (ele termina na linha «[fim do pedido ...]»), e "
+                     "confira só o que ele traz.\n{arquivo}")
+LINHA_CONFERENCIA = "{marca} · citações {sha}"
+LINHA_FIM_PEDIDO = "[fim do pedido · citações {sha}]"
 
 
 
@@ -2320,8 +2417,13 @@ def _fonte_casa_com_a_citacao(host, meta, tipo, tribunal, veredito=None):
     return True, ""
 
 
-def _host_oficial(url, fontes, tipo=None, tribunal=None, veredito=None, capacidades=("confirmacao_teor",)):
+def _host_oficial(url, fontes, tipo=None, tribunal=None, veredito=None, capacidades=("confirmacao_teor",),
+                  item_integras=False):
     '(ok, motivo) — https, host EXATO catalogado com capacidade de confirmar teor (ou, com `capacidades`,'
+
+
+
+
 
 
     if not _s(url):
@@ -2340,7 +2442,10 @@ def _host_oficial(url, fontes, tipo=None, tribunal=None, veredito=None, capacida
         return False, f"{host or 'o host'} não está no catálogo de fontes oficiais"
     if "confirmacao_teor" in (meta.get("travas_locais") or []):
         return False, f"{host} serve metadado ou índice e não confirma o teor"
-    if not set(capacidades) & set(meta.get("capacidades") or []):
+    caps = set(meta.get("capacidades") or [])
+    if item_integras and "confirmacao_teor" in (meta.get("retiradas_locais") or []) and host in _HOSTS_STJ:
+        caps.add("confirmacao_teor")
+    if not set(capacidades) & caps:
         if tuple(capacidades) == ("confirmacao_teor",):
             return False, f"{host} não confirma o teor no catálogo de fontes oficiais"
         return False, f"{host} não serve a esta conferência no catálogo de fontes oficiais"
@@ -2540,12 +2645,36 @@ def _ingles(t):
     return inglesas >= 2 and inglesas / len(palavras) >= PROPORCAO_INGLES
 
 
+
+
+
+
+_EMAIL_RX_ADV = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
+_URL_RX_ADV = re.compile(r"\b(?:https?://|www\.)\S+", re.IGNORECASE)
+_ZW_ADV = "\u200b"
+TERMO_INGLES = "texto em inglês"
+
+
+def _sem_enderecos_adv(t):
+    """O texto sem endereço de rede e de e-mail (só para a checagem; o texto ao advogado fica inteiro)."""
+    s = str(t or "").replace(_ZW_ADV, "")
+    return _URL_RX_ADV.sub(" ", _EMAIL_RX_ADV.sub(" ", s))
+
+
+def _termo_proprio(s):
+    'O primeiro identificador de código ou palavra de estado do contrato que o texto traz, ou'
+
+    t = _sem_enderecos_adv(s)
+    for rx in (_RX_CAMEL, _RX_SNAKE, _RX_ESTADO_MAIUSCULO, _RX_STATUS):
+        m = rx.search(t)
+        if m:
+            return m.group(0)
+    return TERMO_INGLES if _ingles(t) else None
+
+
 def _residuo_proprio(s):
     """True quando o texto traz identificador de código, palavra de estado do contrato ou inglês."""
-    t = str(s or "")
-    if _RX_CAMEL.search(t) or _RX_SNAKE.search(t) or _RX_ESTADO_MAIUSCULO.search(t) or _RX_STATUS.search(t):
-        return True
-    return _ingles(t)
+    return _termo_proprio(s) is not None
 
 
 
@@ -2626,6 +2755,29 @@ def _texto_ao_advogado(s):
         return t, not _vocab.residuos(t) and not _residuo_proprio(t)
     except Exception:
         return t, False
+
+
+def _termo_reprovado(s):
+    'O que reprovou o texto em `_texto_ao_advogado`, para a recusa nomear (erro nomeado): o termo que'
+
+    t = _norm(_neutralizar_estado(s))
+    termo = _termo_proprio(t)
+    if termo or _vocab is None:
+        return termo or ""
+    try:
+        t = _norm(_vocab.sanitizar(t))
+        r = _vocab.residuos(t)
+        return (r[0].get("termo") if r else _termo_proprio(t)) or ""
+    except Exception:
+        return ""
+
+
+def _sobrou(s):
+    """O complemento da recusa: « (sobrou «termo»)», ou vazio."""
+    termo = _termo_reprovado(s)
+    if not termo:
+        return ""
+    return " (sobrou texto em inglês)" if termo == TERMO_INGLES else f" (sobrou «{termo}»)"
 
 
 def _cortar(s, n=240):
@@ -2849,6 +3001,24 @@ def _validar_veredito(v, tipo, fontes, ref=None, ocorrencias=None, anot=None, tr
     if tipo == "julgado" and _tipo_evidencia(v) in EVIDENCIA_ORIGINAL:
         erros += _erros_tipo_e_caminho_stj((v.get("fonte_oficial") or {}).get("url")
                                            if isinstance(v.get("fonte_oficial"), dict) else "", _tipo_evidencia(v), rot)
+    ev_d = v.get("evidencia") if isinstance(v.get("evidencia"), dict) else {}
+    item_integras = (tipo == "julgado" and _tipo_evidencia(v) == "acervo_integras"
+                     and _s(ev_d.get("seq_documento")) and _s(ev_d.get("recurso"))
+                     and isinstance(ev_d.get("sha256"), str) and bool(_RX_SHA256.fullmatch(ev_d["sha256"].strip())))
+    est = v.get("estado_conferencia")
+    if est not in (None, ""):
+        if est not in ESTADOS_CONFERENCIA:
+            erros.append(f"{rot}: o estado da conferência é um de {', '.join(ESTADOS_CONFERENCIA)}")
+        else:
+            ve_est, motivos_est = ESTADOS_CONFERENCIA[est]
+            if ve != ve_est or (v.get("motivo") or "") not in motivos_est:
+                erros.append(f"{rot}: o estado da conferência {est} não convive com esse veredito e esse motivo")
+            if est == ESTADO_TRECHO_VERIFICADO and not _s(transcricao):
+                erros.append(f"{rot}: trecho verificado exige o trecho que a peça transcreve")
+            if est in (ESTADO_TRECHO_VERIFICADO, ESTADO_IDENTIDADE_CONFERIDA, ESTADO_TRECHO_NAO_CONFIRMADO) \
+                    and _tipo_evidencia(v) not in EVIDENCIA_ORIGINAL:
+                erros.append(f"{rot}: o estado {est} exige o inteiro teor oficial lido (o original ou a íntegra "
+                             "do acervo)")
     so = v.get("sinal_origem")
     if so not in (None, "", SINAL_FONTE, SINAL_MEMORIA):
         erros.append(f"{rot}: sinal_origem é «{SINAL_FONTE}» (lido na fonte) ou «{SINAL_MEMORIA}» (de memória, "
@@ -2861,7 +3031,7 @@ def _validar_veredito(v, tipo, fontes, ref=None, ocorrencias=None, anot=None, tr
                 (_vocab is not None or _residuo_proprio(x)) and not _texto_ao_advogado(x)[1]:
             erros.append(f"{rot}: {'o sinal' if campo == 'sinal' else 'a ressalva'} vai ao advogado e tem de vir "
                          "em português de advogado, sem nome de campo, de ferramenta ou de arquivo, sem "
-                         "identificador de código e sem texto em inglês")
+                         "identificador de código e sem texto em inglês" + _sobrou(x))
 
     def fonte_lida(capacidades=("confirmacao_teor",), exige_trecho=True):
         trib = trib_cit
@@ -2878,7 +3048,7 @@ def _validar_veredito(v, tipo, fontes, ref=None, ocorrencias=None, anot=None, tr
             aceitos += [t for t in _tribunais_da_correcao(div, correcao) if t not in aceitos]
         out = None
         for t in aceitos:
-            ok, motivo = _host_oficial(fo.get("url"), fontes, tipo, t, ve, capacidades)
+            ok, motivo = _host_oficial(fo.get("url"), fontes, tipo, t, ve, capacidades, item_integras)
             if ok:
                 out = []
                 break
@@ -2961,13 +3131,22 @@ def _validar_veredito(v, tipo, fontes, ref=None, ocorrencias=None, anot=None, tr
             erros.append(f"{rot}: a correção vai ao advogado e tem de vir em português de advogado, sem nome "
                          "de campo, de ferramenta ou de arquivo, sem identificador de código, sem a palavra de "
                          "estado do registro e sem texto em inglês (escreva «a data do julgamento é "
-                         "10/03/2021», não o nome do campo)")
+                         "10/03/2021», não o nome do campo)" + _sobrou(correcao))
     elif ve == "NAO_CONFIRMADO":
         if v.get("motivo") not in MOTIVOS_NAO_CONFIRMADO:
-            erros.append(f"{rot}: não confirmado exige o motivo nao_encontrado, fonte_contraria ou "
-                         f"{MOTIVO_FORA_DO_RECORTE}")
+            erros.append(f"{rot}: não confirmado exige o motivo nao_encontrado, fonte_contraria, "
+                         f"{MOTIVO_FORA_DO_RECORTE} ou {MOTIVO_TRECHO_NAO_CONFIRMADO}")
         elif v.get("motivo") == "fonte_contraria":
             erros += fonte_lida()
+        elif v.get("motivo") == MOTIVO_TRECHO_NAO_CONFIRMADO:
+
+            erros += fonte_lida()
+            if _tipo_evidencia(v) not in EVIDENCIA_ORIGINAL:
+                erros.append(f"{rot}: trecho não confirmado exige o inteiro teor oficial lido (o original ou a "
+                             "íntegra do acervo)")
+            if not div:
+                erros.append(f"{rot}: trecho não confirmado exige a divergência (o que a peça diz e o que o texto "
+                             "oficial diz, ou que a passagem não está nele)")
     else:
         if v.get("motivo") not in MOTIVOS_INDISPONIVEL:
             erros.append(f"{rot}: indisponível exige o motivo fonte_indisponivel ou {MOTIVO_FORA_DO_RECORTE}")
@@ -3210,6 +3389,19 @@ def _proveniencia(agente_id, ledger, plano=None, k=None):
             if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts < int(desde):
                 continue
         validos.append(d)
+    if not validos and sessao and any(
+            _s(d.get("session_id")) and d.get("session_id") != sessao
+            and (desde is None or (isinstance(d.get("ts"), (int, float)) and not isinstance(d.get("ts"), bool)
+                                   and d["ts"] >= int(desde)))
+            for d in do_tipo):
+
+
+
+        outra = next(d.get("session_id") for d in do_tipo if _s(d.get("session_id")) and d.get("session_id") != sessao)
+        raise Recusa(f"sessao_do_plano_divergente: o plano desta rodada foi feito com a sessão {sessao}, mas o "
+                     f"agente {agente_id} foi aberto, depois do planejamento, na sessão {outra}. Refaça o planejar "
+                     f"com --session-id {outra} (o identificador que o gate de subagentes mostra) e abra verificadores "
+                     "novos para os lotes")
     if not validos:
         raise Recusa(f"o agente {agente_id} foi aberto antes do planejamento desta rodada ou em outra sessão: a "
                      "devolução só vale do verificador aberto para o plano de agora (abra um verificador novo "
@@ -3258,8 +3450,19 @@ def _proveniencia(agente_id, ledger, plano=None, k=None):
     return "nao_conferida"
 
 
-def registrar(pasta, k, devolucao_texto, agente_id, modo="subagente", texto_atual=None):
-    """Valida e grava a devolução do lote k. Levanta Recusa com a lista do que falta."""
+def _sem_escape_xml(url):
+    'O endereço sem o «&amp;» que a notificação de tarefa põe no lugar do «&» (medido em 07/12/2026: a devolução'
+
+
+    u = str(url or "")
+    while "&amp;" in u:
+        u = u.replace("&amp;", "&")
+    return u
+
+
+def registrar(pasta, k, devolucao_texto, agente_id, modo="subagente", texto_atual=None, env=None):
+    'Valida e grava a devolução do lote k. Levanta Recusa com a lista do que falta. `devolucao_texto` None: a'
+
     plano = _plano_ou_recusa(pasta)
     if texto_atual is not None and sha_texto(texto_atual) != plano.get("redacao_sha"):
         raise Recusa("a redação mudou desde o planejamento da verificação: planeje de novo")
@@ -3292,6 +3495,32 @@ def registrar(pasta, k, devolucao_texto, agente_id, modo="subagente", texto_atua
                          "verificador independente; sem a ferramenta de subagente, registre a etapa como "
                          f"tentada sem subagente ({cmd})")
         prov = "serial"
+    origem = "arquivo"
+    if devolucao_texto is None:
+        if modo != "subagente":
+            raise Recusa("no modo serial a devolução vem por --devolucao")
+        if prov != "provada":
+
+            raise Recusa(f"transcricao_ausente: a proveniência deste agente saiu {prov}, e a transcrição só se lê "
+                         "com ela provada; grave a devolução no arquivo indicado e use --devolucao")
+        devolucao_texto = devolucao_da_transcricao(plano, lote, agente_id, env, pasta=pasta)
+        origem = "transcricao"
+    elif modo == "subagente" and _conferencia_do_pedido(pasta, plano, lote) is not None:
+
+
+        prova = None
+        try:
+            primeiro, mensagens, resultados = _ler_transcricao(_transcricao_do_agente(plano, agente_id,
+                                                                                      os.environ if env is None
+                                                                                      else env))
+            prova = (primeiro, mensagens, resultados)
+        except Recusa:
+            pass
+        if prova is None:
+            if prov == "provada":
+                prov = "nao_conferida"
+        elif not _RX_CITACOES_NO_PEDIDO.search(prova[0]):
+            _prova_de_leitura(_conferencia_do_pedido(pasta, plano, lote), prova[1], prova[2])
     anterior = (plano.get("devolucoes") or {}).get(str(lote["k"]))
     ids = list(lote["ids"])
     if isinstance(anterior, dict) and not (anterior.get("proveniencia") in PROVENIENCIA_SEM_PROVA
@@ -3379,7 +3608,8 @@ def registrar(pasta, k, devolucao_texto, agente_id, modo="subagente", texto_atua
                            "devia: " + _cortar(avisos_fora[i], 300))
         vered[i] = {"id": i, "veredito": v["veredito"], "motivo": v.get("motivo") or "",
                     "divergencias": v.get("divergencias") or [],
-                    "fonte_oficial": {"url": fo.get("url") or "", "tribunal": fo.get("tribunal") or "",
+                    "fonte_oficial": {"url": _sem_escape_xml(fo.get("url")),
+                                      "tribunal": fo.get("tribunal") or "",
                                       "consultado_em": fo.get("consultado_em") or ""},
                     "trecho_oficial": v.get("trecho_oficial") or "", "vigencia": v.get("vigencia") or "",
                     "correcao": v.get("correcao") or "", "sinal": _norm(v.get("sinal") or ""),
@@ -3428,7 +3658,9 @@ def registrar(pasta, k, devolucao_texto, agente_id, modo="subagente", texto_atua
         hist.append({k2: anterior.get(k2) for k2 in ("agente_id", "modo", "proveniencia", "registrado_em",
                                                      "recusadas")})
     devs[str(lote["k"])] = {"agente_id": agente_id, "modo": modo, "proveniencia": prov, "registrado_em": agora,
-                            "recusadas": sorted(recusadas), "historico": hist}
+                            "recusadas": sorted(recusadas), "historico": hist, "origem": origem}
+    if origem == "transcricao" and str((os.environ if env is None else env).get("DSR_TRANSCRIPTS_DIR") or "").strip():
+        devs[str(lote["k"])]["origem"] = "transcricao_override"
     if sem_alvo:
 
 
@@ -3656,6 +3888,117 @@ ROTULO_SUMULA_FORA_DA_EDICAO = "verificação pendente (não consta da edição 
 ROTULO_TRECHO_NO_ORIGINAL = "trecho conferido no original"
 FRASE_SO_EMENTA = ("a citação {r} foi localizada só pela ementa, e o inteiro teor não foi verificado: confira no "
                    "inteiro teor antes do protocolo")
+
+
+
+ROTULO_SO_FICHA_TEMA = "conferido na ficha oficial do tema (número e situação); acórdão não lido"
+FRASE_SO_FICHA_TEMA = ("a citação {r} foi conferida só na ficha oficial do tema, e o acórdão não foi lido: confira "
+                       "no inteiro teor antes do protocolo")
+
+
+
+
+
+
+ROTULO_TESE_NA_FICHA = "tese firmada conferida na ficha oficial do tema; acórdão não lido"
+FRASE_TESE_NA_FICHA = ("a citação {r} foi conferida na ficha oficial do tema, que traz o número, a situação e a tese "
+                       "firmada; a peça cita dele só a tese, e o acórdão não foi lido: se a peça passar a atribuir "
+                       "ao acórdão trecho, ementa ou fundamento do voto, confira no inteiro teor antes do protocolo")
+
+
+
+_RX_ALEM_DA_TESE = re.compile(
+    r"(?i)\bementa\b|\bvotos?\b|\bvotou\b|\bratio\b|\braz(?:ão|ões|ao|oes)\s+de\s+decidir|\bfundament|"
+    r"\brelator(?:a)?\b|\bconsign(?:ou|ado|ada)\b|\bassent(?:ou|ado|ada)\b|\bobter\s+dictum\b|"
+    r"\binteiro\s+teor\b|\bacórdão\s+(?:diz|afirma|afirmou|registra|registrou|destaca|destacou)\b|"
+    r"\bnas\s+palavras\b|\btrecho\b|\btranscri")
+
+_RX_ASPA_QUALQUER = re.compile(r"“([^”]*)”|\"([^\"]*)\"|«([^»]*)»")
+
+
+def _vizinhanca_do_julgado(pars, por_par, i):
+    '{"alem_da_tese", "bloco", "aspas"} em volta do julgado citado no parágrafo `i`: o parágrafo inteiro (não'
+
+
+
+
+
+
+    par, em_bloco = pars[i]
+    textos = [par]
+    bloco = bool(em_bloco)
+    if i > 0 and not pars[i - 1][1] and not por_par[i - 1][0]:
+        textos.append(pars[i - 1][0])
+    if i + 1 < len(pars):
+        seg, seg_bloco = pars[i + 1]
+        if seg_bloco or par.rstrip().endswith(":"):
+            bloco = True
+        if not seg_bloco and (not por_par[i + 1][0] or par.rstrip().endswith(":")):
+            textos.append(seg)
+    aspas = []
+    alem = False
+    for t in textos:
+        aspas += [_norm(m.group(1) or m.group(2) or m.group(3) or "") for m in _RX_ASPA_QUALQUER.finditer(t)]
+        fora = _RX_ASPA_QUALQUER.sub(" ", t)
+        if _RX_ALEM_DA_TESE.search(fora) or any(ch in fora for ch in "\"“”«»"):
+            alem = True
+    return {"alem_da_tese": alem, "bloco": bloco, "aspas": aspas}
+
+
+def _tema_conferido(v):
+    """O tema CONFIRMADO sem motivo, divergência, sinal, estado de conferência nem dúvida de integridade."""
+    return (isinstance(v, dict) and v.get("veredito") == "CONFIRMADO" and not _s(v.get("motivo"))
+            and not v.get("divergencias") and v.get("sinal") in (None, "")
+            and v.get("estado_conferencia") in (None, "")
+            and v.get("integridade") in (None, "", INTEGRIDADE_LIMPA))
+
+
+def _so_ficha_tema(v, tipo):
+    """True quando o julgado foi conferido só na ficha oficial do tema (evidência edicao_oficial)."""
+    return tipo == "julgado" and _tipo_evidencia(v) == "edicao_oficial"
+
+
+def _so_tese_na_ficha(v, c, temas_conferidos=()):
+    'True só no caso que a decisão do titular de 08/12/2026 libera: o julgado CONFIRMADO na ficha oficial do'
+
+
+
+
+
+
+    if not (isinstance(v, dict) and isinstance(c, dict)) or not _so_ficha_tema(v, c.get("tipo")):
+        return False
+    if v.get("veredito") != "CONFIRMADO" or _s(v.get("motivo")) or v.get("divergencias"):
+        return False
+    for campo in ("ressalva", "sinal", "estado_conferencia"):
+        if v.get(campo) not in (None, ""):
+            return False
+    if v.get("integridade") not in (None, "", INTEGRIDADE_LIMPA):
+        return False
+    if "transcricao" not in c or not isinstance(c.get("transcricao"), str) or c["transcricao"].strip():
+        return False
+    frases = [str((o or {}).get("frase") or (o or {}).get("paragrafo") or "")
+              for o in (c.get("ocorrencias") or []) if isinstance(o, dict)]
+    if not frases or not all(f.strip() for f in frases):
+        return False
+    if any(_RX_ALEM_DA_TESE.search(f) for f in frases):
+        return False
+    viz = c.get("vizinhanca")
+    if (not isinstance(viz, dict) or viz.get("alem_da_tese") is not False or viz.get("bloco") is not False
+            or not isinstance(viz.get("aspas"), list)):
+        return False
+    for a in viz["aspas"]:
+        a_n = _norm(a).strip(" .,;:")
+        if not a_n or not any(isinstance(t, str) and a_n in t for t in temas_conferidos):
+            return False
+    return True
+
+
+def _rotulo_frase_sem_teor(v, tipo):
+    """O rótulo e a frase do julgado cujo inteiro teor não foi lido: a ficha do tema ou a ementa."""
+    if _so_ficha_tema(v, tipo):
+        return ROTULO_SO_FICHA_TEMA, FRASE_SO_FICHA_TEMA
+    return ROTULO_SO_EMENTA, FRASE_SO_EMENTA
 FRASE_CANDIDATOS = ("revisão necessária: mais de um documento da fonte oficial casa com a citação {r}{c}; o "
                     "advogado escolhe o certo antes do protocolo")
 FRASE_FORA_DO_RECORTE = ("a citação {r} não foi localizada no recorte consultado da fonte oficial: confira antes do "
@@ -3758,8 +4101,40 @@ def _ao_advogado(v, campo):
     return t if limpo else ""
 
 
+FRASE_TEOR_FORA_DO_LOTE = ("o julgado {r} foi localizado na fonte oficial (metadados, ementa ou resumo do desfecho), "
+                           "mas o inteiro teor não está disponível neste lote: a citação segue pendente de "
+                           "conferência; isso não indica que o julgado não exista; confira no inteiro teor antes "
+                           "do protocolo")
+FRASE_TRECHO_NAO_CONFIRMADO = ("o inteiro teor oficial do julgado {r} foi lido e não sustenta o trecho citado{d}: "
+                               "corrija a transcrição ou retire-a antes do protocolo")
+FRASE_SEM_RESULTADO = ("a busca na fonte oficial não trouxe resultado para o julgado {r}{c}: isso não prova que ele "
+                       "não exista; confira a referência antes do protocolo")
+
+
+def _divergencias_ao_advogado(v, n=3):
+    partes = []
+    for d in (v.get("divergencias") or [])[:n]:
+        if not isinstance(d, dict):
+            continue
+        peca, fonte = _ao_advogado(d, "peca"), _ao_advogado(d, "fonte")
+        if peca and fonte:
+            partes.append(f"a peça diz «{_cortar(peca, 120)}», o texto oficial diz «{_cortar(fonte, 120)}»")
+        elif peca:
+            partes.append(f"a passagem «{_cortar(peca, 160)}» não está no texto oficial")
+    return "; ".join(partes)
+
+
 def _frase_do_veredito(r, v, tipo=None):
     ve = v.get("veredito")
+    est = v.get("estado_conferencia")
+    if est == ESTADO_TEOR_FORA_DO_LOTE and ve == "PARCIAL":
+        return FRASE_TEOR_FORA_DO_LOTE.format(r=r)
+    if est == ESTADO_TRECHO_NAO_CONFIRMADO or (ve == "NAO_CONFIRMADO" and v.get("motivo") == MOTIVO_TRECHO_NAO_CONFIRMADO):
+        d = _divergencias_ao_advogado(v)
+        return FRASE_TRECHO_NAO_CONFIRMADO.format(r=r, d=f" ({d})" if d else "")
+    if est == ESTADO_SEM_RESULTADO and ve == "INDISPONIVEL":
+        cob = _ao_advogado(v, "ressalva")
+        return FRASE_SEM_RESULTADO.format(r=r, c=f" ({_cortar(cob, 200)})" if cob else "")
     sinal = _ao_advogado(v, "sinal")
     memoria = bool(sinal) and _sinal_de_memoria(v)
     if memoria:
@@ -3799,7 +4174,7 @@ def _frase_do_veredito(r, v, tipo=None):
         lista = "; ".join(_cortar(t, 80) for t, limpo in cands if limpo and t)
         return FRASE_CANDIDATOS.format(r=r, c=f" ({lista})" if lista else "") + com_sinal
     if ve == "PARCIAL" and v.get("motivo") == MOTIVO_SO_EMENTA:
-        return FRASE_SO_EMENTA.format(r=r) + com_sinal
+        return _rotulo_frase_sem_teor(v, tipo)[1].format(r=r) + com_sinal
     if ve == "PARCIAL":
         corr = _correcao_ao_advogado(v)
         return (f"a citação {r} confere só em parte com a fonte oficial e precisa ser corrigida antes do "
@@ -3877,6 +4252,11 @@ def situacao(pasta, texto=None):
     vered = plano.get("vereditos") or {}
     fora = {x.get("id") for x in plano.get("nao_verificadas") or [] if isinstance(x, dict)}
     risco_baixo = (_estado_da_peca(pasta) or {}).get("risco") == "baixo"
+
+
+    temas_conferidos = [_norm(c.get("transcricao")) for c in cits
+                        if isinstance(c, dict) and c.get("tipo") == "tema" and c.get("id") not in fora
+                        and _s(c.get("transcricao")) and _tema_conferido(vered.get(c.get("id")))]
     frases = []
     sem_prova = []
     ambiguas = []
@@ -3920,24 +4300,45 @@ def situacao(pasta, texto=None):
         elif v.get("veredito") == "PARCIAL" and motivo_v == MOTIVO_CANDIDATOS:
             linha["situacao"] = ROTULO_CANDIDATOS
         elif v.get("veredito") == "PARCIAL" and motivo_v == MOTIVO_SO_EMENTA:
-            linha["situacao"] = ROTULO_SO_EMENTA
+            linha["situacao"] = _rotulo_frase_sem_teor(v, c.get("tipo"))[0]
         elif vig_e.get("situacao") in SITUACOES_FORA_DE_VIGOR and v.get("veredito") == "NAO_CONFIRMADO":
             linha["situacao"] = f"{vig_e['situacao']} em {_ao_advogado(vig_e, 'data') or 'data informada na fonte'}"
             linha["ato_oficial"] = {"ato": _ao_advogado(vig_e, "ato"), "fonte": str(vig_e.get("fonte_url") or "")}
+        if v.get("estado_conferencia") in ROTULO_ESTADO:
+            linha["situacao"] = ROTULO_ESTADO[v["estado_conferencia"]]
         if v.get("veredito") == "CONFIRMADO" and c.get("tipo") == "julgado":
             if _tipo_evidencia(v) in EVIDENCIA_ORIGINAL:
                 if _s(c.get("transcricao")):
                     linha["prova"] = ROTULO_TRECHO_NO_ORIGINAL
+                ev_l = v.get("evidencia") if isinstance(v.get("evidencia"), dict) else {}
+                if _tipo_evidencia(v) == "acervo_integras" and _s(ev_l.get("seq_documento")):
+
+                    linha["fonte_verificavel"] = {
+                        "endereco": (v.get("fonte_oficial") or {}).get("url", ""),
+                        "documento": str(ev_l.get("seq_documento")),
+                        "arquivo": str(ev_l.get("arquivo") or ""),
+                        "edicao": str(ev_l.get("dataset_versao") or ""),
+                        "sha256": str(ev_l.get("sha256") or ""),
+                        "localizacao": ev_l.get("localizacao") or "",
+                    }
+            elif _so_tese_na_ficha(v, c, temas_conferidos):
+
+
+
+                linha["situacao"] = ROTULO_TESE_NA_FICHA
+                base["avisos"].append(FRASE_TESE_NA_FICHA.format(r=r))
             else:
 
 
 
-                linha["situacao"] = ROTULO_SO_EMENTA
+
+                rot_st, fr_st = _rotulo_frase_sem_teor(v, "julgado")
+                linha["situacao"] = rot_st
                 if risco_baixo:
-                    base["avisos"].append(FRASE_SO_EMENTA.format(r=r))
+                    base["avisos"].append(fr_st.format(r=r))
                 else:
                     ruim = True
-                    frases.append(FRASE_SO_EMENTA.format(r=r))
+                    frases.append(fr_st.format(r=r))
         if v.get("veredito") == VEREDITO_RECUSADO:
 
             falta = True
@@ -4374,9 +4775,13 @@ def _base_do_plugin():
     return os.path.join(os.path.expanduser("~"), ".dissero")
 
 
-def gravar_pedido(pasta, k, texto):
+def _caminho_do_pedido(pasta, k):
     chave = hashlib.sha256(os.path.normcase(os.path.realpath(pasta)).encode("utf-8")).hexdigest()[:16]
-    destino = os.path.join(_base_do_plugin(), "pedidos", "%s-lote%d.txt" % (chave, int(k)))
+    return os.path.join(_base_do_plugin(), "pedidos", "%s-lote%d.txt" % (chave, int(k)))
+
+
+def gravar_pedido(pasta, k, texto):
+    destino = _caminho_do_pedido(pasta, k)
     os.makedirs(os.path.dirname(destino), exist_ok=True)
     with open(destino, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(texto if texto.endswith("\n") else texto + "\n")
@@ -4387,6 +4792,286 @@ def gravar_pedido(pasta, k, texto):
     return {"arquivo": destino, "lote": int(k), "bytes": len(texto.encode("utf-8")), "devolucao": devolucao,
             "registrar": (f'python "{script}" registrar --pasta "{os.path.abspath(pasta)}" --lote {int(k)} '
                           f'--devolucao "{devolucao}" --agente-id <id do agente que voltou>')}
+
+
+def gravar_pedido_curto(pasta, k, so_faltantes=False):
+    'O pedido em arquivo com o prompt curto: o arquivo leva as citações (dado) entre uma linha de conferência no'
+
+
+
+    cab, corpo = _partes_do_pedido(pasta, k, so_faltantes)
+    plano = _plano_ou_recusa(pasta)
+    lote = _lote(plano, k)
+    marca = cab.split("\n", 1)[0]
+    sha = hashlib.sha256(corpo.encode("utf-8")).hexdigest()[:16]
+    linha = LINHA_CONFERENCIA.format(marca=marca, sha=sha)
+    destino = _caminho_do_pedido(pasta, lote["k"])
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    with open(destino, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(linha + "\n\n```json\n" + corpo + "\n```\n\n" + LINHA_FIM_PEDIDO.format(sha=sha) + "\n")
+    prompt = cab + INSTRUCAO_ARQUIVO.format(arquivo=destino) + "\n\n" + INSTRUCAO_DEVOLUCAO
+    devolucao = os.path.join(os.path.abspath(pasta), "devolucao-lote%d.md" % int(lote["k"]))
+    script = os.path.abspath(__file__)
+    base = f'python "{script}" registrar --pasta "{os.path.abspath(pasta)}" --lote {int(lote["k"])} '
+    return {"arquivo": destino, "lote": int(lote["k"]), "bytes": os.path.getsize(destino), "prompt": prompt,
+            "registrar": base + "--agente-id <id do agente que voltou>",
+            "devolucao": devolucao,
+            "registrar_por_arquivo": base + f'--devolucao "{devolucao}" --agente-id <id do agente que voltou>',
+            "nota": NOTA_PEDIDO_CURTO}
+
+
+NOTA_PEDIDO_CURTO = ("Despache o Agent com o «prompt» acima, tal como veio, sem acrescentar nada e sem ler o arquivo "
+                     "(quem o lê é o verificador). Quando o agente voltar, rode o «registrar» com o id dele: a "
+                     "devolução é lida da transcrição do agente, e não se copia nem se regrava. Só se o registro "
+                     "recusar com transcricao_ausente, transcricao_ambigua ou transcricao_grande, grave a devolução em "
+                     "«devolucao» e rode o «registrar_por_arquivo». Com transcricao_em_andamento, espere a notificação "
+                     "do agente e registre de novo (se ele já voltou e a recusa se repete, refaça o lote). Com "
+                     "regras_indisponiveis_login (ou regras_indisponiveis), confira o login do conector dissero antes "
+                     "de refazer; com regras_indisponiveis_instalacao o login está bom: refaça o lote uma vez e, "
+                     "repetindo, verifique em série. Com "
+                     "pedido_lido_em_parte, refaça o lote com o pedido inteiro no prompt (o comando pedido sem "
+                     "--arquivo). Com pedido_nao_lido, transcricao_de_outro_lote ou devolucao_incompleta, refaça o "
+                     "lote. Na verificação em série (sem subagente), não use este prompt: rode o pedido sem --arquivo.")
+
+
+
+
+
+
+
+
+TETO_TRANSCRICAO = 8 << 20
+
+_RX_CITACOES_NO_PEDIDO = re.compile(r'```json\s*\{\s*"lote"\s*:\s*\d+\s*,\s*"de"\s*:\s*\d+\s*,\s*"citacoes"\s*:')
+_RX_ID_AGENTE = re.compile(r"[0-9A-Za-z_-]{1,80}")
+_RX_SESSAO = re.compile(r"[0-9A-Za-z_-]{8,80}")
+
+
+def _pasta_config(env):
+    if _falas is not None and hasattr(_falas, "pasta_config"):
+        try:
+            return _falas.pasta_config(env)
+        except Exception:
+            pass
+    c = str(env.get("CLAUDE_CONFIG_DIR") or "").strip()
+    return os.path.abspath(c) if c else os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def _sessao_do_plano(plano):
+    sid = str(((plano or {}).get("orcamento") or {}).get("session_id") or "").strip()
+    return sid if _RX_SESSAO.fullmatch(sid) else ""
+
+
+def transcricoes_disponiveis(plano, env=None):
+    'Há transcrição local desta sessão? Prova positiva: o arquivo da conversa principal existe, e é um só. Sem'
+
+    env = os.environ if env is None else env
+    over = str(env.get("DSR_TRANSCRIPTS_DIR") or "").strip()
+    if over:
+        return os.path.isdir(over) and bool(_sessao_do_plano(plano))
+    sid = _sessao_do_plano(plano)
+    if not sid:
+        return False
+    return len(glob.glob(os.path.join(glob.escape(_pasta_config(env)), "projects", "*", sid + ".jsonl"))) == 1
+
+
+def _transcricao_do_agente(plano, agente_id, env):
+    if not _RX_ID_AGENTE.fullmatch(agente_id or ""):
+        raise Recusa("transcricao_ausente: o identificador do agente tem forma inesperada; grave a devolução no "
+                     "arquivo indicado e use --devolucao")
+    nome = "agent-%s.jsonl" % agente_id
+    over = str(env.get("DSR_TRANSCRIPTS_DIR") or "").strip()
+    if over:
+        achados = [os.path.join(over, nome)] if os.path.isfile(os.path.join(over, nome)) else []
+    else:
+        sid = _sessao_do_plano(plano)
+        achados = sorted(glob.glob(os.path.join(glob.escape(_pasta_config(env)), "projects", "*", sid, "subagents",
+                                                nome))) if sid else []
+    if not achados:
+        raise Recusa("transcricao_ausente: a transcrição deste agente não está no disco; grave a devolução no "
+                     "arquivo indicado e use --devolucao")
+    if len(achados) > 1:
+        raise Recusa("transcricao_ambigua: há mais de uma transcrição com este agente nesta sessão; grave a "
+                     "devolução no arquivo indicado e use --devolucao")
+    return achados[0]
+
+
+def _texto_de_conteudo(cont):
+    if isinstance(cont, str):
+        return cont
+    partes = []
+    for x in cont if isinstance(cont, list) else ():
+        if isinstance(x, dict) and isinstance(x.get("text"), str):
+            partes.append(x["text"])
+        elif isinstance(x, str):
+            partes.append(x)
+    return "\n".join(partes)
+
+
+def _ler_transcricao(arq):
+    """(primeiro pedido, mensagens do assistente em ordem como listas de blocos, resultados por tool_use_id)."""
+    if os.path.getsize(arq) > TETO_TRANSCRICAO:
+        raise Recusa("transcricao_grande: a transcrição do agente passa do teto de leitura; grave a devolução no "
+                     "arquivo indicado e use --devolucao")
+    primeiro, ordem, blocos, resultados = None, [], {}, {}
+    with open(arq, encoding="utf-8", errors="replace") as fh:
+        for n, linha in enumerate(fh):
+            try:
+                d = json.loads(linha)
+            except ValueError:
+                continue
+            if not isinstance(d, dict) or not isinstance(d.get("message"), dict):
+                continue
+            msg = d["message"]
+            cont = msg.get("content")
+            if d.get("type") == "user":
+                if primeiro is None:
+                    primeiro = _texto_de_conteudo(cont)
+                for x in cont if isinstance(cont, list) else ():
+                    if isinstance(x, dict) and x.get("type") == "tool_result" and _s(x.get("tool_use_id")):
+                        resultados[x["tool_use_id"]] = (bool(x.get("is_error")), _texto_de_conteudo(x.get("content")))
+            elif d.get("type") == "assistant":
+                mid = msg.get("id") if _s(msg.get("id")) else "linha-%d" % n
+                if mid not in blocos:
+                    ordem.append(mid)
+                    blocos[mid] = []
+                blocos[mid].extend(x for x in (cont if isinstance(cont, list) else ()) if isinstance(x, dict))
+    return primeiro or "", [blocos[m] for m in ordem], resultados
+
+
+def _conferencia_do_pedido(pasta, plano, lote):
+    '(caminho, linha do topo, linha do fim) do pedido curto deste lote, lidos do próprio arquivo (o verificador'
+
+    caminho = _caminho_do_pedido(pasta, lote["k"])
+    try:
+        with open(caminho, encoding="utf-8") as fh:
+            linhas = [l.rstrip("\n") for l in fh if l.strip()]
+    except OSError:
+        return None
+    if len(linhas) < 2:
+        return None
+    topo, fim = linhas[0], linhas[-1]
+    m = RX_MARCA.match(topo)
+    sha = topo.rsplit(" · citações ", 1)[-1] if " · citações " in topo else ""
+    if (not m or m.group(1) != plano.get("documento") or int(m.group(2)) != int(lote["k"])
+            or not re.fullmatch(r"[0-9a-f]{16}", sha) or fim != LINHA_FIM_PEDIDO.format(sha=sha)):
+        return None
+    return caminho, topo, fim
+
+
+def _mesmo_arquivo(a, b):
+    try:
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+    except (TypeError, ValueError, OSError):
+        return False
+
+
+
+
+_RX_LEITURA_CORTADA = re.compile(r"The full output \(\d+ ?[KMG]?B\) is stored as|Cut, \d+ B:")
+
+
+def _prova_de_leitura(conf, mensagens, resultados):
+    """Levanta a recusa se o verificador não leu, inteiro, o arquivo do pedido atual deste lote."""
+    if conf is None:
+        raise Recusa("pedido_nao_lido: o arquivo do pedido curto deste lote não está no disco (ou foi regravado em "
+                     "outra forma); refaça o lote")
+    caminho, topo, fim = conf
+    textos = [resultados[x["id"]][1] for b in mensagens for x in b
+              if x.get("type") == "tool_use" and x.get("name") == "Read" and _s(x.get("id"))
+              and x["id"] in resultados and not resultados[x["id"]][0]
+              and _mesmo_arquivo(str((x.get("input") or {}).get("file_path") or ""), caminho)]
+    if any(topo in t and fim in t for t in textos):
+        return
+    if any(topo in t or _RX_LEITURA_CORTADA.search(t) for t in textos):
+        raise Recusa("pedido_lido_em_parte: o verificador leu só parte do arquivo do pedido (a leitura foi cortada, "
+                     "talvez por outro plugin da sessão); refaça o lote com o pedido inteiro no prompt (o comando "
+                     "pedido sem --arquivo)")
+    raise Recusa("pedido_nao_lido: o verificador não leu o arquivo do pedido atual deste lote; refaça o lote")
+
+
+def _sem_ferramenta(msg):
+    return not any(x.get("type") == "tool_use" and x.get("name") != "SubagentHandback" for x in msg)
+
+
+def _texto_da_mensagem(msg, resultados):
+    partes = [x["text"] for x in msg if x.get("type") == "text" and isinstance(x.get("text"), str)]
+    partes += [x["input"]["message"] for x in msg if x.get("type") == "tool_use"
+               and x.get("name") == "SubagentHandback" and isinstance((x.get("input") or {}).get("message"), str)
+               and not (resultados.get(x.get("id")) or (False, ""))[0]]
+    return "\n".join(partes)
+
+
+def _tem_vereditos(texto):
+    d = _bloco_json(texto)
+    return d is not None and isinstance(d.get("vereditos"), list)
+
+
+
+
+
+
+
+_RESPOSTA_SEM_INSTALACAO = "PLUGIN DISSERO NÃO INSTALADO NESTA CONVERSA"
+_RESPOSTA_SEM_LICENCA = "LICENÇA NÃO RECONHECIDA"
+
+
+def _recusa_regras(mensagens, resultados):
+    """A recusa nomeada pela resposta que o agente recebeu ao pedir as Regras ao conector."""
+    textos = [resultados[x["id"]][1] for b in mensagens for x in b
+              if x.get("type") == "tool_use" and str(x.get("name") or "").endswith("carregar_recurso")
+              and x.get("id") in resultados]
+    if any(_RESPOSTA_SEM_INSTALACAO in t for t in textos):
+        return Recusa("regras_indisponiveis_instalacao: o conector respondeu que a cópia do plugin não está instalada "
+                      "nesta conversa (o pedido das Regras não passou pela cópia); o login está bom. Refaça o lote; "
+                      "se a recusa se repetir, a verificação desta sessão sai em série")
+    if any(_RESPOSTA_SEM_LICENCA in t for t in textos):
+        return Recusa("regras_indisponiveis_login: o conector dissero respondeu sem licença reconhecida; confira o "
+                      "login do conector antes de refazer o lote")
+    return Recusa("regras_indisponiveis: o verificador não carregou as Regras (conector dissero sem login ou "
+                  "recurso barrado); confira o conector antes de refazer o lote")
+
+
+def devolucao_da_transcricao(plano, lote, agente_id, env=None, pasta=None):
+    'O texto final do verificador, lido da transcrição dele. Confere que ela abre pela marca deste documento e'
+
+
+    env = os.environ if env is None else env
+    primeiro, mensagens, resultados = _ler_transcricao(_transcricao_do_agente(plano, agente_id, env))
+    m = RX_MARCA.match(primeiro)
+    if not m or m.group(1) != plano.get("documento") or int(m.group(2)) != int(lote["k"]):
+        raise Recusa("transcricao_de_outro_lote: a transcrição deste agente não abre pela marca deste documento e "
+                     "lote; refaça o lote")
+    if mensagens and _sem_ferramenta(mensagens[-1]) \
+            and _texto_da_mensagem(mensagens[-1], resultados).strip().lower().startswith("regras indispon"):
+
+        raise _recusa_regras(mensagens, resultados)
+    if not _RX_CITACOES_NO_PEDIDO.search(primeiro):
+
+        _prova_de_leitura(_conferencia_do_pedido(pasta, plano, lote) if pasta else None, mensagens, resultados)
+    if not mensagens:
+        raise Recusa("devolucao_incompleta: o agente não escreveu nada; refaça o lote")
+    ultima = mensagens[-1]
+    pendentes = [x for x in ultima if x.get("type") == "tool_use" and x.get("id") not in resultados]
+    if not _sem_ferramenta(ultima) or any(x.get("name") != "SubagentHandback" for x in pendentes):
+        raise Recusa("transcricao_em_andamento: o agente ainda não terminou (a última mensagem chama ferramenta); "
+                     "registre de novo depois da notificação dele. Se ele já voltou e a recusa se repete, refaça o "
+                     "lote")
+    texto = _texto_da_mensagem(ultima, resultados)
+    if _tem_vereditos(texto):
+        return texto
+
+    for msg in reversed(mensagens[:-1]):
+        if not _sem_ferramenta(msg):
+            break
+        if any(x.get("type") == "tool_use" and x.get("name") == "SubagentHandback" for x in msg):
+            hb = _texto_da_mensagem([x for x in msg if x.get("type") == "tool_use"], resultados)
+            if _tem_vereditos(hb):
+                return hb
+    if texto.strip().lower().startswith("regras indispon"):
+        raise _recusa_regras(mensagens, resultados)
+    raise Recusa('devolucao_incompleta: a última mensagem do agente não traz o bloco json {"vereditos": [...]}; '
+                 "refaça o lote")
 
 
 def _saida(d, codigo):
@@ -4458,7 +5143,8 @@ def main(argv=None):
     r = sub.add_parser("registrar")
     r.add_argument("--pasta", required=True)
     r.add_argument("--lote", required=True, type=int)
-    r.add_argument("--devolucao", required=True)
+    r.add_argument("--devolucao", help="arquivo com a devolução; sem ele, a devolução do verificador é lida da "
+                                       "transcrição do agente (pedido curto)")
     r.add_argument("--agente-id", default="")
     r.add_argument("--modo", choices=("subagente", "serial"), default="subagente")
     r.add_argument("--texto")
@@ -4515,14 +5201,20 @@ def main(argv=None):
             texto_pedido = pedido(a.pasta, a.lote, so_faltantes=a.so_faltantes)
             if a.arquivo:
                 plano_p = _plano_ou_recusa(a.pasta)
-                return _saida(dict(ok=True, modelo=modelo_do_lote(plano_p, _lote(plano_p, a.lote)),
-                                   **gravar_pedido(a.pasta, a.lote, texto_pedido)), 0)
+                modelo = modelo_do_lote(plano_p, _lote(plano_p, a.lote))
+                if transcricoes_disponiveis(plano_p):
+                    return _saida(dict(ok=True, modelo=modelo,
+                                       **gravar_pedido_curto(a.pasta, a.lote, so_faltantes=a.so_faltantes)), 0)
+                return _saida(dict(ok=True, modelo=modelo, **gravar_pedido(a.pasta, a.lote, texto_pedido)), 0)
             print(texto_pedido)
             return 0
         if a.cmd == "ressalva-lida":
             return _saida(dict(ok=True, **ressalva_lida(a.pasta, a.ids, a.palavras)), 0)
         if a.cmd == "registrar":
-            dev = _ler_arquivo(a.devolucao)
+            if a.devolucao is not None and not a.devolucao.strip():
+                raise Recusa("o caminho do --devolucao veio vazio: informe o arquivo da devolução, ou tire a opção "
+                             "para ler a devolução da transcrição do agente")
+            dev = _ler_arquivo(a.devolucao) if a.devolucao is not None else None
             texto = texto_da_redacao(a.pasta, a.texto) if a.texto else _texto_registrado(a.pasta)
             if texto is None:
 

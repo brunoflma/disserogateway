@@ -774,6 +774,29 @@ def montar_contexto(prompt):
     return " ".join(partes) + RODAPE
 
 
+
+
+
+
+
+
+_MARCAS_DO_HARNESS = ("task-notification", "agent-message", "cross-session-message")
+_INVOLUCRO_DO_HARNESS = re.compile(
+    r"<\\?~?task-notification>.*?<(?:\\?~?/|/\\?~?)task-notification>"
+    r"|(?:Another Claude session sent a message:[ \t]*\r?\n)?"
+    r"<\\?~?(agent-message|cross-session-message)\b[^>]*>.*?<(?:\\?~?/|/\\?~?)\1>"
+    r"(?:\s*(?:That \"other Claude session\"|This came from another Claude session|That message came from)"
+    r".{0,1500}?permission laundering\.)?",
+    re.S)
+
+
+def sem_involucro_do_harness(prompt):
+    """O prompt sem os trechos montados pelo harness; sem nenhuma das marcas, volta idêntico."""
+    if not prompt or not any(m in prompt for m in _MARCAS_DO_HARNESS):
+        return prompt
+    return _INVOLUCRO_DO_HARNESS.sub("\n", prompt).strip()
+
+
 def main():
     try:
         evento = json.load(sys.stdin)
@@ -781,6 +804,9 @@ def main():
     except Exception:
         return 0
     try:
+        prompt = sem_involucro_do_harness(prompt if isinstance(prompt, str) else "")
+        if not prompt.strip():
+            return 0
         msg = montar_contexto(prompt)
         if msg:
 

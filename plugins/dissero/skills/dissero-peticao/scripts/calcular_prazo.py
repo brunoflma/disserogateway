@@ -60,6 +60,12 @@
 
 
 
+
+
+
+
+
+
 import argparse, calendar, json, os, sys
 from datetime import date, timedelta
 
@@ -174,13 +180,32 @@ NOTA_AVISO_INDENIZADO = (
     "contar com ela.")
 
 
+
+
+
+
+
+_LEI_662 = "Lei 662/1949, art. 1º, na redação da Lei 10.607/2002"
+FERIADOS_NACIONAIS = (
+    (1, 1, "1º de janeiro", _LEI_662),
+    (4, 21, "21 de abril", _LEI_662),
+    (5, 1, "1º de maio", _LEI_662),
+    (9, 7, "7 de setembro", _LEI_662),
+    (10, 12, "12 de outubro, Nossa Senhora Aparecida", "Lei 6.802/1980, art. 1º"),
+    (11, 2, "2 de novembro", _LEI_662),
+    (11, 15, "15 de novembro", _LEI_662),
+    (11, 20, "20 de novembro, Dia Nacional de Zumbi e da Consciência Negra",
+     "Lei 14.759/2023, art. 1º"),
+    (12, 25, "25 de dezembro", _LEI_662),
+)
+
+
 def feriados(ano):
     'Dias não úteis do padrão: só os feriados nacionais por lei federal.'
 
 
 
-    return {date(ano,1,1),date(ano,4,21),date(ano,5,1),date(ano,9,7),date(ano,10,12),
-            date(ano,11,2),date(ano,11,15),date(ano,11,20),date(ano,12,25)}
+    return {date(ano, mes, dia) for mes, dia, _, _ in FERIADOS_NACIONAIS}
 
 
 
@@ -192,9 +217,17 @@ def feriados(ano):
 def dias_conservadores(ano):
     'O 9/7, a segunda e a terça de Carnaval, a Sexta-feira Santa e o Corpus Christi do ano,'
 
+    return set(_conservadores_nomeados(ano))
+
+
+def _conservadores_nomeados(ano):
+    """Os dias de `dias_conservadores`, cada um com o nome que o prazo dia a dia mostra."""
     p = pascoa(ano)
-    return {date(ano, 7, 9), p - timedelta(48), p - timedelta(47), p - timedelta(2),
-            p + timedelta(60)}
+    return {date(ano, 7, 9): "9 de julho (feriado estadual de SP)",
+            p - timedelta(48): "segunda-feira de Carnaval",
+            p - timedelta(47): "terça-feira de Carnaval",
+            p - timedelta(2): "Sexta-feira Santa",
+            p + timedelta(60): "Corpus Christi"}
 
 def feriados_do_perfil(perfil):
     'As datas de `perfil.foro.feriados_locais`, como `date`. PURA.'
@@ -440,6 +473,185 @@ def dias_uteis_restantes(hoje, vencimento, cal):
     return min(n, -1) if vencimento < hoje else n
 
 
+
+
+
+
+
+
+
+_SEMANA = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
+MOTIVO_SUSPENSAO_CIVEL = "suspensão dos prazos de 20/12 a 20/01 (CPC, art. 220; CLT, art. 775-A)"
+MOTIVO_SUSPENSAO_PENAL = "suspensão dos prazos de 20/12 a 20/01 (CPP, art. 798-A)"
+
+
+def _motivos_do_dia(d, cal, origem_extras, motivos_informados, suspensao):
+    """Por que `d` não conta, pelas mesmas fontes que `cal.util` e a suspensão usam."""
+    motivos = []
+    if d.weekday() == 5:
+        motivos.append("sábado")
+    elif d.weekday() == 6:
+        motivos.append("domingo")
+    if d in feriados(d.year):
+        nome, lei = next((n, l) for m, dd, n, l in FERIADOS_NACIONAIS if (m, dd) == (d.month, d.day))
+        motivos.append(f"feriado nacional de {nome} ({lei})")
+    if d in cal.extras:
+        nomeado = motivos_informados.get(d)
+
+
+        for origem in dict.fromkeys(origem_extras.get(d) or ["feriado"]):
+            if origem == "perfil":
+                motivos.append("feriado local declarado no perfil do advogado")
+            elif nomeado:
+                motivos.append(f"{nomeado} (dia sem expediente informado pelo advogado)")
+            else:
+                motivos.append("dia sem expediente informado pelo advogado (feriado local, ponto "
+                               "facultativo, suspensão de expediente ou indisponibilidade do "
+                               "sistema, conforme o ato lido)")
+    if suspensao and em_recesso(d):
+        motivos.append(suspensao)
+    return motivos
+
+
+def detalhar_dias(cal, *, ini, venc, dias, contagem, susp_uteis=False, susp_corr=False,
+                  decadencial=False, marcos=None, origem_extras=None, motivos_informados=None,
+                  alvo=None):
+    'O prazo dia a dia, do primeiro marco (ou do termo inicial) ao vencimento. PURA.'
+
+
+
+
+
+    marcos = marcos or {}
+    origem_extras = origem_extras or {}
+    motivos_informados = motivos_informados or {}
+    if contagem == "uteis":
+        venc_contagem = contar_uteis(ini, dias, cal, susp_uteis)[0]
+        final = venc_contagem
+        suspensao = MOTIVO_SUSPENSAO_CIVEL if susp_uteis else None
+    elif contagem == "corridos":
+        venc_contagem = (contar_corridos_com_suspensao(ini, dias) if susp_corr
+                         else ini + timedelta(dias - 1))
+        final = (venc_contagem if decadencial or cal.util(venc_contagem)
+                 else cal.prox_util(venc_contagem))
+        suspensao = MOTIVO_SUSPENSAO_PENAL if susp_corr else None
+    else:
+        raise ValueError("contagem deve ser uteis ou corridos")
+    if final != venc:
+        raise ValueError(f"detalhamento_incoerente: a contagem do motor vence em {final:%d/%m/%Y} "
+                         f"e o vencimento informado é {venc:%d/%m/%Y}")
+    conta = (lambda d: cal.util(d) and not (susp_uteis and em_recesso(d))) if contagem == "uteis" \
+        else (lambda d: not (susp_corr and em_recesso(d)))
+    inicio = min([ini] + [d for d in marcos if d < ini])
+    lista, n, ultimo, d = [], 0, None, inicio
+    while d <= venc:
+        situacao, papel = marcos.get(d, (None, None))
+        item = {"data": d.isoformat(), "dia_semana": _SEMANA[d.weekday()], "situacao": None,
+                "ordem": None, "motivos": [], "papel": papel, "vencimento": d == venc,
+                "prorrogado_de": None, "conservador": None, "data_alvo": d == alvo,
+                "sem_expediente": []}
+        if d < ini:
+            item["situacao"] = situacao or "antes_do_termo"
+            if not cal.util(d):
+                item["motivos"] = _motivos_do_dia(d, cal, origem_extras, motivos_informados, None)
+        elif d <= venc_contagem:
+            if conta(d) and n < dias:
+                n += 1; ultimo = d
+                item["situacao"], item["ordem"] = "contado", n
+
+
+                if contagem == "corridos" and not cal.util(d):
+                    item["sem_expediente"] = _motivos_do_dia(d, cal, origem_extras,
+                                                             motivos_informados, None)
+            else:
+                item["situacao"] = "nao_contado"
+
+
+                item["motivos"] = ([suspensao] if contagem == "corridos" else
+                                   _motivos_do_dia(d, cal, origem_extras, motivos_informados,
+                                                   suspensao))
+        else:
+            item["situacao"] = "vencimento" if d == venc else "prorrogacao"
+            if d != venc:
+                item["motivos"] = _motivos_do_dia(d, cal, origem_extras, motivos_informados, None)
+        if d == venc and venc != venc_contagem:
+            item["prorrogado_de"] = venc_contagem.isoformat()
+        nome = _conservadores_nomeados(d.year).get(d)
+        if nome and cal.util(d):
+            onde = "na data-alvo e nos dias úteis restantes" if alvo else "nos dias úteis restantes"
+            if contagem == "uteis":
+                item["conservador"] = (f"{nome}: conta como dia útil no vencimento, porque não "
+                                       f"foi informado como dia sem expediente; {onde} "
+                                       f"(conjunto conservador) conta como não útil")
+            elif d == venc_contagem and not decadencial:
+
+
+                item["conservador"] = (f"{nome}: em dias corridos o dia conta de qualquer modo; "
+                                       f"o vencimento não foi prorrogado porque o dia não foi "
+                                       f"informado como dia sem expediente, e, se o foro não "
+                                       f"teve expediente, passa ao dia útil seguinte")
+        lista.append(item)
+        d += timedelta(1)
+    if n != dias or ultimo != venc_contagem:
+        raise ValueError(f"detalhamento_incoerente: a lista contou {n} dia(s), até "
+                         f"{ultimo:%d/%m/%Y}, e a contagem do motor tem {dias}, até "
+                         f"{venc_contagem:%d/%m/%Y}" if ultimo else
+                         "detalhamento_incoerente: a lista não contou nenhum dia")
+    return {"termo_inicial": ini.isoformat(), "vencimento_da_contagem": venc_contagem.isoformat(),
+            "vencimento": venc.isoformat(), "prazo_em_dias": dias, "contagem": contagem,
+            "dias_contados": n, "dias": lista}
+
+
+def linhas_dia_a_dia(det, corridos_referencia="CPC, art. 224, § 1º"):
+    """O prazo dia a dia em texto, na ordem da lista de `detalhar_dias`."""
+    br = lambda iso: date.fromisoformat(iso).strftime("%d/%m/%Y")
+    linhas = ["— PRAZO DIA A DIA —",
+              "  Mesmo calendário da contagem acima: feriados nacionais, dias sem expediente "
+              "informados pelo advogado ou declarados no perfil e a suspensão aplicada. A base de "
+              "calendário dos tribunais só confere a conta e não entra nesta lista."]
+    for item in det["dias"]:
+        s = item["situacao"]
+        if s in ("excluido", "marco"):
+            texto = item["papel"]
+            if item["motivos"]:
+                texto += " (" + "; ".join(item["motivos"]) + ")"
+        elif s == "antes_do_termo":
+            texto = "antes do termo inicial, não conta"
+            if item["motivos"]:
+                texto += ": " + "; ".join(item["motivos"])
+        elif s == "contado":
+            texto = f"dia {item['ordem']} contado"
+            if det["contagem"] == "corridos" and item.get("sem_expediente"):
+                texto += (" (em dias corridos conta mesmo sem expediente: "
+                          + "; ".join(item["sem_expediente"]) + ")")
+            if item["papel"]:
+                texto += f"; {item['papel']}"
+        elif s == "nao_contado":
+            texto = "não conta: " + "; ".join(item["motivos"])
+            if item["papel"]:
+                texto = (f"{item['papel']}; {texto}; a contagem começa no primeiro dia seguinte "
+                         f"que conta")
+        elif s == "prorrogacao":
+            texto = "prorrogação, dia sem expediente: " + "; ".join(item["motivos"])
+        else:
+            texto = "dia útil seguinte"
+        if item["vencimento"]:
+            texto += " ← VENCIMENTO"
+            if item["prorrogado_de"]:
+                texto += (f" (prorrogado de {br(item['prorrogado_de'])}, que caiu em dia sem "
+                          f"expediente: {corridos_referencia})")
+        if item["data_alvo"]:
+            texto += " ← data-alvo de protocolo"
+        linhas.append(f"  {br(item['data'])} {item['dia_semana']}  {texto}")
+        if item["conservador"]:
+            linhas.append(f"      nota: {item['conservador']}")
+    linhas.append(f"  Dias contados na lista: {det['dias_contados']} de {det['prazo_em_dias']}; "
+                  f"último dia contado: {br(det['vencimento_da_contagem'])}; vencimento: "
+                  f"{br(det['vencimento'])}.")
+    linhas.append("— FIM DO PRAZO DIA A DIA —")
+    return linhas
+
+
 def _datas_por_extenso(datas):
     """'a', 'a e b', 'a, b e c', em DD/MM/AAAA."""
     textos = [d.strftime("%d/%m/%Y") for d in datas]
@@ -557,6 +769,16 @@ def main():
                          "para conferência: essa camada é consultiva e não muda a conta, e o dia "
                          "sem expediente entra por --feriado, lido no ato do tribunal que o "
                          "índice da AASP aponta. Com valor, usa o arquivo indicado.")
+    ap.add_argument("--detalhar",action="store_true",
+                    help="lista o prazo dia a dia, da ciência ao vencimento: o dia do começo "
+                         "excluído, cada dia contado com o número de ordem, cada dia que não "
+                         "conta com o motivo e a prorrogação. Só acrescenta: o cálculo não muda. "
+                         "Com --registrar, a lista vai também no JSON (dia_a_dia). Vale para "
+                         "--dias")
+    ap.add_argument("--motivo",action="append",default=[],metavar="AAAA-MM-DD=TEXTO",
+                    help="com --detalhar, nomeia o motivo de um dia informado com --feriado (ex.: "
+                         "indisponibilidade do sistema, pela certidão do tribunal). Não muda a "
+                         "contagem")
     ap.add_argument("--escopo",action="append",default=[],metavar="NIVEL=VALOR",
                     help="escopo da consulta a base, ex.: tribunal=TRT-15 (repetivel)")
     ap.add_argument("--processo",metavar="CNJ",
@@ -614,8 +836,33 @@ def main():
         cal=Calendario(set(_data(f,"--feriado") for f in a.feriado)|do_perfil)
     except ValueError as erro:
         sys.exit(f"ERRO: {erro}")
+
+    motivos_informados={}
+    if a.motivo and not a.detalhar:
+        sys.exit("ERRO (motivo_sem_detalhar): --motivo nomeia, na lista do --detalhar, um dia "
+                 "informado com --feriado; use-o junto com --detalhar.")
+    if a.detalhar:
+        if em_meses is not None:
+            sys.exit("ERRO (detalhar_em_meses): --detalhar lista os dias de prazo em --dias. Prazo "
+                     "em meses ou anos conta de data a data (CC, art. 132, § 3º), e não dia a dia.")
+        informados_cli={date.fromisoformat(f) for f in a.feriado}
+        for par in a.motivo:
+            data_txt,_,texto=par.partition("=")
+            try:
+                dia_m=date.fromisoformat(data_txt.strip())
+            except ValueError:
+                dia_m=None
+            if dia_m is None or not texto.strip():
+                sys.exit(f"ERRO (motivo_invalido): --motivo espera AAAA-MM-DD=TEXTO (recebido: '{par}').")
+            if dia_m not in informados_cli:
+                sys.exit(f"ERRO (motivo_sem_feriado): {dia_m:%d/%m/%Y} não foi informado com --feriado. "
+                         f"--motivo só nomeia um dia que já entrou na contagem por --feriado.")
+            if dia_m in motivos_informados:
+                sys.exit(f"ERRO (motivo_repetido): {dia_m:%d/%m/%Y} recebeu --motivo mais de uma vez. "
+                         f"Dê um só texto por dia; se forem dois motivos, junte-os no mesmo texto.")
+            motivos_informados[dia_m]=texto.strip()
     dias=(a.dias*2 if a.dobro else a.dias) if em_meses is None else None
-    cadeia=[]; termo=None; venc_longo=None
+    cadeia=[]; termo=None; venc_longo=None; marcos={}
 
 
     if a.disponibilizacao:
@@ -624,10 +871,13 @@ def main():
         cadeia.append(f"Considerado PUBLICADO no 1º dia útil seguinte: {pub:%d/%m/%Y} (Lei 11.419, art. 4º, §3º)")
         ini=cal.prox_util(pub+timedelta(1)); cadeia.append(f"Termo inicial (1º dia útil após a publicação): {ini:%d/%m/%Y} (CPC art. 224, §§2º-3º)")
         comeco=pub
+        marcos={disp:("marco","disponibilização no Diário da Justiça eletrônico: não conta"),
+                pub:("excluido","publicação (1º dia útil seguinte à disponibilização): dia do começo, excluído (CPC, art. 224, §§ 2º e 3º)")}
     elif a.publicacao:
         pub=_data(a.publicacao,"--publicacao"); cadeia.append(f"Publicação: {pub:%d/%m/%Y}")
         ini=cal.prox_util(pub+timedelta(1)); cadeia.append(f"Termo inicial (1º dia útil seguinte): {ini:%d/%m/%Y}")
         comeco=pub
+        marcos={pub:("excluido","publicação: dia do começo, excluído (CPC, art. 224, § 3º)")}
     elif a.intimacao:
         itm=_data(a.intimacao,"--intimacao"); cadeia.append(f"Intimação/ciência: {itm:%d/%m/%Y} (exclui-se o dia do começo)")
         if a.decadencial:
@@ -635,6 +885,11 @@ def main():
         else:
             ini=cal.prox_util(itm+timedelta(1)); cadeia.append(f"Termo inicial: {ini:%d/%m/%Y} (CPC 224 §1º / Súmula 310-STF)")
         comeco=itm
+
+
+        marcos={itm:("excluido","intimação: dia do começo, excluído (decadência corre mesmo em dia não útil)"
+                     if a.decadencial else
+                     "intimação: dia do começo, excluído (CPC, art. 224; CPP, art. 798, § 1º)")}
     elif a.inicio:
         ini=_data(a.inicio,"--inicio"); cadeia.append(f"Termo inicial informado: {ini:%d/%m/%Y}")
         comeco=ini-timedelta(1)
@@ -660,6 +915,13 @@ def main():
                           f"Res. CNJ 455/2022, art. 20, §§ 1º e 4º)")
             cadeia.append(f"Dia do começo (dia útil seguinte à intimação): {curta['dia_do_comeco']:%d/%m/%Y} (CPC art. 231, V)")
         ini=curta["termo_inicial"]
+        for dia_m,papel_m in ((env,"envio ao Domicílio Judicial Eletrônico"),(con,"consulta ao teor no Domicílio"),
+                              (curta["intimacao"],"intimação (Lei 11.419, art. 5º)"),
+                              (conf,"confirmação do recebimento da citação eletrônica")):
+            if dia_m is not None and dia_m<ini:
+                antes=marcos.get(dia_m,("marco",None))[1]
+                marcos[dia_m]=("marco",f"{antes}; {papel_m}" if antes else papel_m)
+        marcos[ini]=(None,"dia do começo do CPC, art. 231 (termo inicial na leitura mais curta)")
         cadeia.append(f"Termo inicial, leitura mais curta (o dia do começo já é o 1º dia contado): {ini:%d/%m/%Y}")
         comeco=ini-timedelta(1)
     if a.dobro: cadeia.append(f"Prazo em DOBRO: {a.dias} → {dias} dias")
@@ -800,8 +1062,25 @@ def main():
         cadeia.append("VENCIDO: o vencimento é anterior à data de referência. Leve ao advogado antes de qualquer outra etapa.")
     elif restam <= UTEIS_PARA_URGENTE:
         cadeia.append(f"URGENTE: faltam {UTEIS_PARA_URGENTE} dias úteis ou menos. Priorize a peça sobre qualquer outra etapa.")
+    det=None
+    if a.detalhar:
+        origem_extras={}
+        for f in a.feriado: origem_extras.setdefault(date.fromisoformat(f),[]).append("feriado")
+        for f in sorted(do_perfil): origem_extras.setdefault(f,[]).append("perfil")
+        try:
+            det=detalhar_dias(cal,ini=ini,venc=venc,dias=dias,contagem=a.contagem,
+                              susp_uteis=susp_uteis,susp_corr=susp_corr,decadencial=a.decadencial,
+                              marcos=marcos,origem_extras=origem_extras,
+                              motivos_informados=motivos_informados,alvo=alvo_reg)
+        except ValueError as erro:
+            codigo,_,resto=str(erro).partition(": ")
+            sys.exit(f"ERRO ({codigo}): {resto or codigo}")
     for c in cadeia: print(c)
     for w in avisos: print(f"⚠ AVISO: {w}")
+    if det is not None:
+        referencia=("CPP, art. 798, § 3º; CPC, art. 224, § 1º" if a.contagem=="corridos"
+                    else "CPC, art. 224, § 1º")
+        for linha in linhas_dia_a_dia(det,referencia): print(linha)
     if a.registrar:
 
 
@@ -814,6 +1093,8 @@ def main():
              "dias_uteis_restantes":restam,
              "urgente":0<=restam<=UTEIS_PARA_URGENTE,"vencido":restam<0,"referencia":hoje.isoformat(),
              "cadeia":cadeia,"avisos":avisos,"argumentos":sys.argv[1:]}
+        if det is not None:
+            reg["dia_a_dia"]=det
         with open(a.registrar,"w",encoding="utf-8") as fh:
             fh.write(json.dumps(reg,ensure_ascii=False,indent=2))
         print(f"Resultado registrado em {a.registrar} (artefato da fase prazo).")
