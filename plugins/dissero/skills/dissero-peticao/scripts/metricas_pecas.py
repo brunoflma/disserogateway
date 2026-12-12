@@ -74,6 +74,9 @@ import statistics
 import sys
 import zipfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from shell_seguro import citar as _citar, codigo as _codigo
+
 NOME_ESTADO = "PECA_STATE.json"
 NOME_METRICAS = "METRICAS.jsonl"
 PASTA_VERSOES = "_versoes"
@@ -632,7 +635,7 @@ def registrar_reteste(caso, id_falha, modelo, resultado, data=None, hoje=None):
            if e.get("tipo") == TIPO_FALHA}
     if not isinstance(id_falha, str) or id_falha.strip() not in ids:
         return _recusa("falha_inexistente", f"Não há falha {id_falha} registrada neste caso. "
-                                            "Rode `falhas --pasta <casos>` para ver os códigos.")
+                                            f"Rode {_codigo('falhas --pasta ' + _citar(caso))} para ver os códigos.")
     if resultado not in RESULTADOS_RETESTE:
         return _recusa("resultado_invalido", f"--resultado deve ser um de {RESULTADOS_RETESTE}.")
     modelo, r = _rotulo(modelo, "modelo")
@@ -775,7 +778,7 @@ def _decidir_regra(raiz, rid, palavras, tipo, data, hoje):
     rid = rid.strip() if isinstance(rid, str) else rid
     if rid not in prop:
         return _recusa("regra_inexistente", f"Não há regra {rid} proposta nesta pasta. "
-                                            "Rode `regras --pasta <casos> --todas` para ver os códigos.")
+                                            f"Rode {_codigo('regras --pasta ' + _citar(raiz) + ' --todas')} para ver os códigos.")
     vale = rid in conf and rid not in ret
     if tipo == "confirmacao" and vale:
         return _recusa("regra_ja_confirmada", f"A regra {rid} já vale.")

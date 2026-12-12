@@ -92,6 +92,10 @@ except Exception:
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
+
+
+from shell_seguro import (citar as _citar, codigo as _codigo, citar_partes as _citar_partes,
+                          FRASE_MARCADOR, com_frase_marcador)
 try:
     import caso_raiz
 except Exception:
@@ -259,7 +263,7 @@ def _leitura_pelo_squad(st):
                        "caso: a leitura dos autos precisa passar pela turma. Inicie com "
                        "`squad.py init --area <area do caso>` e conclua a etapa `memoria`, ou "
                        "declare a dispensa em "
-                       "`init --sem-squad \"<motivo>\"`")
+                       "`init --sem-squad <motivo>`. " + FRASE_MARCADOR)
     try:
         with open(caminho, encoding="utf-8") as arquivo:
             squad = json.load(arquivo)
@@ -646,10 +650,10 @@ def _conferir_na_fonte(n=None):
         "O PDF do inteiro teor (`atestar_literal.py achados.json --documentos <PDFs> --atestar -o "
         "achados.json`) só deixa o julgado pronto para a tela, e a resposta na conversa só veta "
         "(`registrar_confirmacao_manual.py achados.json --lista CONFERENCIA_PENDENTE.json "
-        "--nao-confere <n> --resposta \"<palavras dele>\" -o achados.json`). O `achados.json` da raiz "
+        "--nao-confere <n> --resposta <palavras dele> -o achados.json`). O `achados.json` da raiz "
         "do caso é o que o `pode-entregar` e a entrega leem sozinhos, e a conferência gravada com "
         "outro nome fica fora da reverificação. Nas outras linhas PENDENTE, siga o remédio que o "
-        "linter dá. Depois relinte com `--precedentes achados.json`.")
+        "linter dá. Depois relinte com `--precedentes achados.json`. " + FRASE_MARCADOR)
 
 
 _CONFERIR_NA_FONTE = _conferir_na_fonte()
@@ -850,7 +854,7 @@ def _gate_fase(F, ev, modo, st):
             return ("bloqueada", ["modo chat: LINT fica PENDENTE, nunca APROVADO (peça sai como minuta). Se esta "
                                   "sessão tem a ferramenta de subagente (Cowork no computador ou no navegador, com ou "
                                   "sem pasta), o modo foi escolhido errado: `estado_peca.py corrigir-modo --para "
-                                  "cowork --motivo \"<por quê>\"` e rode o linter de novo"])
+                                  "cowork --motivo <por quê>` e rode o linter de novo. " + FRASE_MARCADOR])
         if ec == 3:
 
 
@@ -927,14 +931,14 @@ def _recomeco(args):
         return None, [], _saida("estado_existente", None, [
             f"JÁ EXISTE um PECA_STATE em {_nome_arq(args.state)}, e o `init` não o grava por cima: "
             f"apagaria as fases concluídas, as reaberturas e o ciclo sem deixar rastro. Para refazer "
-            f"uma etapa, use `estado_peca.py reabrir --fase <fase> --motivo \"<por quê>\"`. Para "
-            f"recomeçar a peça do zero, `init --recomecar --motivo \"<por quê>\"`: o estado anterior "
-            f"é arquivado em `_versoes/` e o reinício fica registrado no novo."], 1)
+            f"uma etapa, use `estado_peca.py reabrir --fase <fase> --motivo <por quê>`. Para "
+            f"recomeçar a peça do zero, `init --recomecar --motivo <por quê>`: o estado anterior "
+            f"é arquivado em `_versoes/` e o reinício fica registrado no novo. " + FRASE_MARCADOR], 1)
     motivo = _str_ou_vazio(getattr(args, "motivo", None))
     if not motivo:
         return None, [], _saida("recomeco_sem_motivo", None, [
-            "`init --recomecar` exige `--motivo \"<por quê>\"`: recomeço sem razão registrada não se "
-            "audita depois."], 1)
+            "`init --recomecar` exige `--motivo <por quê>`: recomeço sem razão registrada não se "
+            "audita depois. " + FRASE_MARCADOR], 1)
     with open(args.state, "rb") as fh:
         bruto = fh.read()
     try:
@@ -1004,7 +1008,7 @@ def cmd_init(args):
         motivos.append(
             "MODO CHAT: só para sessão SEM a ferramenta de subagente; nele a peça nunca sai final. Pasta não "
             "conectada, nuvem ou VM não são motivo: no Cowork (computador ou navegador) é 'cowork'. Se escolheu "
-            "errado: `estado_peca.py corrigir-modo --para cowork --motivo \"<por quê>\"`")
+            "errado: `estado_peca.py corrigir-modo --para cowork --motivo <por quê>`. " + FRASE_MARCADOR)
     if herdado:
         st.update(herdado)
     if args.grau:
@@ -1071,7 +1075,7 @@ def cmd_init(args):
                 f"AMBIENTE EFÊMERO ({amb.get('motivo', 'sandbox de nuvem')}): os arquivos desta sessão "
                 f"são apagados ao fim dela. A peça sai por DOWNLOAD ao advogado, declarado na fase "
                 f"visual_law (`avancar --fase visual_law --artefato <nome do .docx> "
-                f"--entrega-por-download`); sem a declaração, o `pode-entregar` barra no fim.")
+                f"--entrega-por-download`); sem a declaração, o `pode-entregar` barra no fim. " + FRASE_MARCADOR)
     validar_contrato(st)
     _gravar(args.state, st, novo=True)
     return _saida("inicializado", st, motivos, 0)
@@ -2138,8 +2142,8 @@ def _aprovacao_por_checkpoint(st, state_path, F):
     squad_path, squad = _squad_do_caso(state_path)
     if not squad:
         return {"origem": "declarada", "detalhe": "não há squad com checkpoint aprovado neste caso "
-                "(`squad.py aprovar --aprovado --por \"<advogado>\"` no checkpoint que tem o arquivo "
-                "entre as evidências)"}
+                "(`squad.py aprovar --aprovado --por <advogado>` no checkpoint que tem o arquivo "
+                "entre as evidências; " + FRASE_MARCADOR + ")"}
     pasta = os.path.dirname(squad_path)
     etapas = squad.get("etapas") if isinstance(squad.get("etapas"), dict) else {}
     editado_depois = None
@@ -2368,9 +2372,10 @@ def _situacao_citacoes(state_path, st):
     elif estado in ("sem_plano", "texto_mudou"):
         motivos.append(
             "VERIFICAÇÃO DAS CITAÇÕES: Para o assistente (não repita ao advogado): planeje a verificação sobre a redação de agora "
-            "(`verificacao_citacoes.py planejar --pasta \"<pasta do PECA_STATE>\" --texto \"<redação>\" "
-            "--session-id <sessão>`), abra um verificador por lote com o pedido que ele imprime e registre "
-            "cada devolução (`verificacao_citacoes.py registrar`); depois avance a fase de novo.")
+            "(" + _codigo(f"verificacao_citacoes.py planejar --pasta {_citar(pasta)} --texto <redação> "
+                          f"--session-id {_citar(st['session_id']) if _full_str(st.get('session_id')) else '<sessão>'}")
+            + "), abra um verificador por lote com o pedido que ele imprime e registre "
+            "cada devolução (`verificacao_citacoes.py registrar`); depois avance a fase de novo. " + FRASE_MARCADOR)
     elif estado == "incompleta":
         motivos.append(
             "VERIFICAÇÃO DAS CITAÇÕES: Para o assistente (não repita ao advogado): há lote sem devolução registrada, ou "
@@ -2469,6 +2474,16 @@ def _exame_do_mapa_so_avisa(st, ev):
     if ev.get("dispensa_por_urgencia") is True and prazo_ev.get("urgente") is True:
         return "o prazo é urgente e o mapa saiu com a dispensa por urgência"
     return None
+
+
+def _ordem_da_relacao(state_path, st):
+    'A ordem de gerar a Relação de Precedentes, no método completo, ou None. Regra única no'
+
+    try:
+        import escolha_do_metodo as _em
+        return _em.instrucao_da_relacao(os.path.dirname(os.path.abspath(state_path)), st)
+    except Exception:
+        return None
 
 
 def cmd_avancar(args):
@@ -2620,6 +2635,12 @@ def cmd_avancar(args):
             reg["coerencia_pedidos"], avisos_e8 = _coerencia_pedidos(st, texto)
             avisos += avisos_e8
 
+
+
+            ordem_relacao = _ordem_da_relacao(args.state, st)
+            if ordem_relacao:
+                avisos.append(ordem_relacao)
+
         if F == "visual_law" and not reg.get("entrega_por_download") and caso_raiz is not None:
             try:
                 amb = caso_raiz.ambiente()
@@ -2629,7 +2650,7 @@ def cmd_avancar(args):
                 avisos.append(
                     f"AMBIENTE EFÊMERO ({amb.get('motivo', 'sandbox de nuvem')}): o .docx desta sessão "
                     f"é apagado ao fim dela. Entregue-o por download ao advogado e declare "
-                    f"(`avancar --fase visual_law --artefato <nome do .docx> --entrega-por-download`); "
+                    f"({_codigo('avancar --fase visual_law --artefato ' + _citar(args.artefato.strip()) + ' --entrega-por-download')}); "
                     f"sem a declaração, o `pode-entregar` barra no fim.")
     _gravar(args.state, st)
     if novo_status == "concluida":
@@ -2720,9 +2741,9 @@ def _status_do_conselho(cs_path, session_id=None):
             f"conselho NÃO liberou (caso_nao_resolvido): o status «{cs_path}» veio sem pasta, e "
             f"a pasta do caso desta sessão não foi identificada. A pasta corrente e o último "
             f"caso registrado não identificam o caso em curso. Registre o status pelo caminho "
-            f"completo (`estado_peca.py avancar --fase conselho --artefato "
-            f"\"<pasta do caso>/{cs_path}\"`) ou passe "
-            f"`--conselho-status \"<pasta do caso>/{cs_path}\"` ao `pode-entregar`.")
+            f"completo ({_codigo('estado_peca.py avancar --fase conselho --artefato ' + _citar_partes('<pasta do caso>/' + cs_path))}) "
+            f"ou passe {_codigo('--conselho-status ' + _citar_partes('<pasta do caso>/' + cs_path))} ao "
+            f"`pode-entregar`. {FRASE_MARCADOR}")
 
 
 NOME_LEDGER = "PROVENIENCIA.jsonl"
@@ -2745,9 +2766,11 @@ def _ledger_do_caso(session_id=None):
             f"conselho NÃO liberou (caso_nao_resolvido): na peça de risco alto, o registro de "
             f"trabalho {NOME_LEDGER} é lido só na pasta do caso desta sessão, e ela não foi "
             f"identificada. A pasta corrente e o último caso registrado não identificam o caso "
-            f"em curso. Registre a pasta com `caso_raiz.py registrar --raiz \"<pasta do caso>\" "
-            f"--session-id <id da sessão>` e abra o Conselho com o mesmo `--session-id`, ou "
-            f"aponte o registro com DSR_PROV_LEDGER=\"<pasta do caso>/{NOME_LEDGER}\".")
+            f"em curso. Registre a pasta com "
+            f"{_codigo('caso_raiz.py registrar --raiz <pasta do caso> --session-id ' + (_citar(session_id) if _full_str(session_id) else '<id da sessão>'))} "
+            f"e abra o Conselho com o mesmo `--session-id`, ou "
+            f"aponte o registro com {_codigo('DSR_PROV_LEDGER=' + _citar_partes('<pasta do caso>/' + NOME_LEDGER))}. "
+            f"{FRASE_MARCADOR}")
     return None
 
 
@@ -2779,8 +2802,8 @@ def _reverificar_conselho(cs_path, peca_risco, transcritos=None, session_id=None
             placar = ((_cs.get("relator") or {}).get("placar") if isinstance(_cs.get("relator"), dict) else None)
             return (False, "", [f"o Conselho DEVOLVEU a peça{f' (placar {placar})' if placar else ''}: "
                                 f"corrija os achados do acórdão e abra novo ciclo — `estado_peca.py reabrir "
-                                f"--fase <fase a corrigir> --motivo \"<o que o Conselho apontou>\"` e "
-                                f"`conselho_sessao.py novo-ciclo`"])
+                                f"--fase <fase a corrigir> --motivo <o que o Conselho apontou>` e "
+                                f"`conselho_sessao.py novo-ciclo`. {FRASE_MARCADOR}"])
         cmd = [sys.executable, GATE_CONSELHO, cs_path]
 
 
@@ -2851,8 +2874,8 @@ def _reverificar_conselho(cs_path, peca_risco, transcritos=None, session_id=None
 
 
 _REMEDIO_PECA = ("Registre o .docx de trabalho com `estado_peca.py canonico --arquivo "
-                 "\"<caminho do .docx>\"` ou passe `--docx \"<caminho do .docx>\"` ao "
-                 "`pode-entregar`, e reexecute o `pode-entregar`.")
+                 "<caminho do .docx>` ou passe `--docx <caminho do .docx>` ao "
+                 "`pode-entregar`, e reexecute o `pode-entregar`. " + FRASE_MARCADOR)
 
 
 def _peca_do_estado(st):
@@ -3096,22 +3119,51 @@ def _avisos_da_relacao(st, achados_path):
             f"precedente(s) na Relação. Conferir antes do protocolo."]
 
 
-def _conferir_relacao(st, achados_path):
+def _comando_relacao(st, achados_path, state_path=None):
+    'O remédio da Relação ausente ou desatualizada: gerar e registrar, com o nome do caso (o da'
+
+
+
+
+    if state_path:
+        d = os.path.dirname(os.path.abspath(state_path))
+        try:
+            import escolha_do_metodo as _em
+            caso = _em.nome_do_caso(d, st)
+        except Exception:
+            caso = os.path.basename(os.path.normpath(d)) or "caso"
+        saida = _citar(os.path.join(d, f"Relação de Precedentes — {caso}.docx"))
+        caso_c, state_c = _citar(caso), _citar(os.path.abspath(state_path))
+    else:
+        saida = _citar_partes("<pasta do registro da peça>/Relação de Precedentes — <caso>.docx")
+        caso_c, state_c = "<caso>", _citar_partes("<pasta do registro da peça>/PECA_STATE.json")
+    gerar = f"build_precedentes.py {_citar(achados_path)} -o {saida} --caso {caso_c}"
+    texto = (f"gere-a com {_codigo(gerar)} (skill dissero-visual-law) e registre-a com "
+             + _codigo(f"estado_peca.py anexo --state {state_c} --arquivo {saida}"))
+    return texto if state_path else texto + " (" + FRASE_MARCADOR + ")"
+
+
+def _conferir_relacao(st, achados_path, state_path=None):
     'Motivos de bloqueio quando a peça cita julgado e a Relação de Precedentes não sai junto,'
 
 
-    h = _sha256(achados_path)
-    origens = [_origem_da_relacao(a["arquivo"]) for a in _anexos(st)
-               if str(a.get("arquivo", "")).lower().endswith(".docx") and os.path.isfile(a["arquivo"])]
-    origens = [o for o in origens if o]
-    comando = (f"gere-a com `build_precedentes.py \"{achados_path}\" -o \"Relação de Precedentes — "
-               f"<caso>.docx\" --caso \"<caso>\"` (skill dissero-visual-law) e registre-a com "
-               f"`estado_peca.py anexo --arquivo \"<a Relação>\"`")
-    if not origens:
+
+
+    try:
+        import escolha_do_metodo as _em
+        estado = _em.estado_da_relacao(_anexos(st), achados_path)
+    except Exception:
+        h = _sha256(achados_path)
+        origens = [_origem_da_relacao(a["arquivo"]) for a in _anexos(st)
+                   if str(a.get("arquivo", "")).lower().endswith(".docx") and os.path.isfile(a["arquivo"])]
+        origens = [o for o in origens if o]
+        estado = "ausente" if not origens else ("em_dia" if h in origens else "desatualizada")
+    comando = _comando_relacao(st, achados_path, state_path)
+    if estado == "ausente":
         return [f"RELAÇÃO DE PRECEDENTES AUSENTE: a peça cita julgado e a Relação de Precedentes "
                 f"não está registrada para sair com ela. Ela acompanha a minuta sempre que houver "
                 f"julgado citado: {comando}."]
-    if h not in origens:
+    if estado != "em_dia":
         return [f"RELAÇÃO DE PRECEDENTES DESATUALIZADA: a Relação registrada saiu de outra versão "
                 f"do `achados.json` (algum julgado foi conferido, vetado ou alterado depois). Gere "
                 f"de novo sobre o de agora: {comando}."]
@@ -3232,7 +3284,7 @@ def _reverificar_lint(st, args, docx_path, ev, motivos, avisos_entrega):
             "liberada. Localize o `achados.json` na raiz do caso (ou passe via CLI) e "
             "reexecute `pode-entregar`.")
     if cita_julgado and prec_arg:
-        bloqueios_relacao = _conferir_relacao(st, prec_arg)
+        bloqueios_relacao = _conferir_relacao(st, prec_arg, args.state)
         motivos.extend(bloqueios_relacao)
         if not bloqueios_relacao:
             avisos_entrega.extend(_avisos_da_relacao(st, prec_arg))
@@ -3320,9 +3372,11 @@ def _reverificar_lint(st, args, docx_path, ev, motivos, avisos_entrega):
             f"LINT PROVA CRUZADA: a evidência registrada declara exit_code="
             f"{ev.get('exit_code')}, mas a reexecução devolveu exit_code="
             f"{r.returncode}. A evidência só vale se casar com a reexecução. "
-            f"Reprocesse a fase `lint` com `estado_peca.py avancar "
-            f"--fase lint --artefato \"{docx_path}\" --evidencia '{{\"exit_code\":"
-            f"{r.returncode}, \"aprovado\":{str(r.returncode == 0).lower()}}}'`.")
+            f"Reprocesse a fase `lint` com "
+            + _codigo(f"estado_peca.py avancar --fase lint --artefato {_citar(docx_path)} --evidencia "
+                      + _citar(json.dumps({"exit_code": r.returncode, "aprovado": r.returncode == 0},
+                                          separators=(", ", ":"))))
+            + ".")
 
 
 def _montar_acordao(st, conselho_acordao, args=None):
@@ -3610,7 +3664,7 @@ def _conferir_entrega(st, args):
                 motivos.append(
                     f"fase {p}: artefato em diretório TEMPORÁRIO ({art}) — o .docx da peça seria "
                     f"apagado com a sessão. Copie-o para a raiz do caso e reaponte o artefato "
-                    f"(`avancar --fase {p} --artefato <caminho na pasta do caso>`)")
+                    f"(`avancar --fase {p} --artefato <caminho na pasta do caso>`). " + FRASE_MARCADOR)
 
 
 
@@ -3624,7 +3678,7 @@ def _conferir_entrega(st, args):
         avisos_entrega.append(
             "ARQUIVO CANÔNICO não registrado — este gate não pode conferir que a peça "
             "entregue é a mesma que o linter aprovou. Registre com `estado_peca.py canonico "
-            "--arquivo <caminho do .docx>`")
+            "--arquivo <caminho do .docx>`. " + FRASE_MARCADOR)
 
 
 
@@ -3667,9 +3721,9 @@ def _conferir_entrega(st, args):
                 "(inteiro) do lint_peca.py. Sem o resultado registrado não há o que cruzar com "
                 "a reexecução do linter, e nenhuma outra anotação da evidência o substitui. "
                 "Rode `lint_peca.py` sobre a peça, registre o resultado com `estado_peca.py "
-                "avancar --fase lint --artefato \"<caminho do .docx>\" --evidencia "
+                "avancar --fase lint --artefato <caminho do .docx> --evidencia "
                 "'{\"exit_code\": <exit do linter>, \"aprovado\": <true|false>}'` e "
-                "reexecute o `pode-entregar`.")
+                "reexecute o `pode-entregar`. " + FRASE_MARCADOR)
         else:
             docx_alvo, recusa = ((args.docx, None) if args.docx else _peca_do_estado(st))
             if recusa:
@@ -3765,10 +3819,12 @@ def _entrega_do_caso(state):
 
 def _comando_terceira_via(state):
     pasta = os.path.dirname(os.path.abspath(state))
-    return (f'python "{os.path.abspath(ESCOLHA_DO_METODO)}" situacao --pasta "{pasta}" '
+    return (f'python {_citar(os.path.abspath(ESCOLHA_DO_METODO))} situacao --pasta {_citar(pasta)} '
             f'(diz a escolha e a etapa que falta); na minuta rápida, ou com as etapas do método '
-            f'completo feitas ou tentadas: python "{os.path.abspath(BUILD_DOCX)}" '
-            f'"{pasta}{os.sep}<base>.md" "{pasta}{os.sep}<base>-minuta.docx" --identidade --minuta-pendencias')
+            f'completo feitas ou tentadas: python {_citar(os.path.abspath(BUILD_DOCX))} '
+            f'{_citar_partes(os.path.join(pasta, "<base>") + ".md")} '
+            f'{_citar_partes(os.path.join(pasta, "<base>") + "-minuta.docx")} '
+            f'--identidade --minuta-pendencias. ' + FRASE_MARCADOR)
 
 
 def _terceira_via(state):
@@ -4176,12 +4232,13 @@ def _caso_alheio(gate, state_path, st, arquivo):
 
 
 def _msg_anexo_outro_caso(arquivo, raiz, na_entrega=False):
-    retirar = (f"Retire o registro com `estado_peca.py anexo --arquivo \"{arquivo}\" --remover`. "
+    retirar = (f"Retire o registro com {_codigo('estado_peca.py anexo --arquivo ' + _citar(arquivo) + ' --remover')}. "
                if na_entrega else "")
     return (f"O anexo {os.path.basename(arquivo)} fica na pasta de outro caso ({raiz}), e o documento "
             f"de um caso não sai com a peça de outro. {retirar}Registre como anexo só arquivo deste "
             f"caso. Se o advogado quer o documento nesta entrega, peça a ele que o salve na pasta "
-            f"deste caso, e registre essa cópia com `estado_peca.py anexo --arquivo <arquivo>`.")
+            f"deste caso, e registre essa cópia com `estado_peca.py anexo --arquivo <arquivo>`. "
+            f"{FRASE_MARCADOR}")
 
 
 def _recusa_entrega(st, codigo, mensagem, motivos=None, exit_code=1, terceira_via=None):
@@ -4307,27 +4364,29 @@ def cmd_entregar(args):
 
 
                 alvo = os.path.join(pasta, f"{base} - com pendências.docx")
-                gerar = (f'Gere o .docx com a marca: `python "{os.path.abspath(BUILD_DOCX)}" '
-                         f'"<o .md da peça>" "{alvo}" --identidade --minuta-pendencias`. ')
-            return _recusa_entrega(st, "canonico_ausente",
+                gerar = ("Gere o .docx com a marca: "
+                         + _codigo(f'python {_citar(os.path.abspath(BUILD_DOCX))} <o .md da peça> '
+                                   f"{_citar_partes(alvo)} --identidade --minuta-pendencias") + ". ")
+            registrar = _codigo(f"python {_citar(ep)} canonico --state {_citar(os.path.abspath(args.state))} "
+                                f"--arquivo {_citar_partes(alvo)}")
+            return _recusa_entrega(st, "canonico_ausente", com_frase_marcador(
                                    f"O PECA_STATE não registra a peça canônica. {gerar}Registre o "
-                                   f'documento com `python "{ep}" canonico --state '
-                                   f'"{os.path.abspath(args.state)}" --arquivo "{alvo}"` e rode '
-                                   f"de novo o mesmo `entregar --minuta-com-pendencias`.")
+                                   f"documento com {registrar} e rode "
+                                   f"de novo o mesmo `entregar --minuta-com-pendencias`."))
         return _recusa_entrega(st, "canonico_ausente",
                                "O PECA_STATE não registra a peça canônica. Registre a peça aprovada "
                                "com `estado_peca.py canonico --arquivo <peça>.docx` e rode a "
-                               "entrega de novo.", terceira_via=_terceira_via(args.state))
+                               "entrega de novo. " + FRASE_MARCADOR, terceira_via=_terceira_via(args.state))
     if estado_canon == "ausente":
         return _recusa_entrega(st, "canonico_ausente",
                                f"A peça canônica registrada não está em disco: {canonico}. "
                                f"Localize o arquivo e registre-o de novo com `estado_peca.py "
-                               f"canonico --arquivo <peça>.docx`.")
+                               f"canonico --arquivo <peça>.docx`. {FRASE_MARCADOR}")
     hash_canonico = dados.get("hash_registrado")
     if not _full_str(hash_canonico):
         return _recusa_entrega(st, "canonico_ausente",
                                f"A peça canônica ({canonico}) está registrada sem hash. Registre-a "
-                               f"de novo com `estado_peca.py canonico --arquivo <peça>.docx`.")
+                               f"de novo com `estado_peca.py canonico --arquivo <peça>.docx`. {FRASE_MARCADOR}")
     if estado_canon != "confere":
         return _recusa_entrega(st, "hash_divergente",
                                f"A peça canônica mudou depois de registrada ({canonico}). Pergunte "
@@ -4335,17 +4394,24 @@ def cmd_entregar(args):
                                f"lint e pelo conselho e é registrada com `estado_peca.py canonico` "
                                f"antes da entrega.")
     if via and not tem_marca_de_pendencias(canonico):
+
+
+        marcado = os.path.join(os.path.dirname(os.path.abspath(args.state)),
+                               os.path.splitext(os.path.basename(str(canonico)))[0] + " - com pendências.docx")
         return _recusa_entrega(st, "sem_marca_de_pendencias",
                                f"A peça canônica ({canonico}) não traz a marca de MINUTA COM "
                                f"PENDÊNCIAS, e a minuta com pendências só sai marcada. Gere o "
-                               f'documento com a marca (`python "{os.path.abspath(BUILD_DOCX)}" '
-                               f'"<o .md da peça>" "<pasta do caso>/<peça> - com '
-                               f'pendências.docx" --identidade --minuta-pendencias`), registre-o com '
-                               f'`python "{os.path.abspath(os.path.join(AQUI, "estado_peca.py"))}" '
-                               f'canonico --state "{os.path.abspath(args.state)}" --arquivo '
-                               f'"<o .docx gerado>"` e rode de novo o mesmo `entregar '
+                               "documento com a marca ("
+                               + _codigo(f'python {_citar(os.path.abspath(BUILD_DOCX))} <o .md da peça> '
+                                         + _citar(marcado) + " --identidade --minuta-pendencias")
+                               + "), registre-o com "
+                               + _codigo(f'python {_citar(os.path.abspath(os.path.join(AQUI, "estado_peca.py")))} '
+                                         f'canonico --state {_citar(os.path.abspath(args.state))} --arquivo '
+                                         + _citar(marcado))
+                               + f' e rode de novo o mesmo `entregar '
                                f'--minuta-com-pendencias`. A faixa de minuta tem de abrir o '
-                               f'corpo (logo depois da capa, se houver), como o gerador a põe.')
+                               f'corpo (logo depois da capa, se houver), como o gerador a põe. '
+                               + FRASE_MARCADOR)
     if via:
 
 
@@ -4396,7 +4462,7 @@ def cmd_entregar(args):
         return _recusa_entrega(st, "destino_fora_do_caso",
                                f"A minuta com pendências é gravada só dentro da pasta do caso "
                                f"({casa}), e a pasta de destino ({destino}) fica fora dele. Rode "
-                               f'de novo com --destino "{sugerida}" (a pasta é criada se não '
+                               f"de novo com --destino {_citar(sugerida)} (a pasta é criada se não "
                                f"existir) e depois mande ao advogado o .docx entregue lá pelo envio "
                                f"de arquivo da conversa, ou copie-o para a pasta que ele pediu: "
                                f"nesse passo a ordem dele é conferida de novo. No Cowork remoto, se "
@@ -4412,9 +4478,13 @@ def cmd_entregar(args):
         if not os.path.isfile(origem_a):
             return _recusa_entrega(st, "anexo_ausente",
                                    f"O anexo registrado não está em disco: {origem_a}. Localize o "
-                                   f"arquivo e registre-o de novo com `estado_peca.py anexo "
-                                   f"--arquivo <arquivo>`, ou retire o registro com `estado_peca.py "
-                                   f"anexo --arquivo <arquivo> --remover`, e rode a entrega de novo.")
+                                   f"arquivo e registre-o de novo com "
+                                   + _codigo(f"estado_peca.py anexo --state {_citar(os.path.abspath(args.state))} "
+                                             f"--arquivo <arquivo>")
+                                   + ", ou retire o registro com "
+                                   + _codigo(f"estado_peca.py anexo --state {_citar(os.path.abspath(args.state))} "
+                                             f"--arquivo {_citar(origem_a)} --remover")
+                                   + f", e rode a entrega de novo. {FRASE_MARCADOR}")
 
         raiz_alheia = _caso_alheio(gate, args.state, st, origem_a)
         if raiz_alheia:
@@ -4424,8 +4494,10 @@ def cmd_entregar(args):
             return _recusa_entrega(st, "anexo_divergente",
                                    f"O anexo {os.path.basename(origem_a)} mudou depois de registrado "
                                    f"({origem_a}). Pergunte ao advogado se a versão nova vale. Se "
-                                   f"vale, registre-a de novo com `estado_peca.py anexo --arquivo "
-                                   f"<arquivo>` e rode a entrega de novo.")
+                                   f"vale, registre-a de novo com "
+                                   + _codigo(f"estado_peca.py anexo --state {_citar(os.path.abspath(args.state))} "
+                                             f"--arquivo {_citar(origem_a)}")
+                                   + " e rode a entrega de novo.")
 
 
         motivo = _anexo_e_peca(gate, origem_a, st.get("arquivo_canonico"), args.state, st,
@@ -4433,16 +4505,20 @@ def cmd_entregar(args):
         if motivo:
             return _recusa_entrega(st, _codigo_anexo(motivo),
                                    _msg_anexo_e_peca(os.path.basename(origem_a), motivo, medida)
-                                   + f" Retire o registro com `estado_peca.py anexo --arquivo "
-                                   f"\"{origem_a}\" --remover` e rode a entrega de novo.")
+                                   + " Retire o registro com "
+                                   + _codigo(f"estado_peca.py anexo --state {_citar(os.path.abspath(args.state))} "
+                                             f"--arquivo {_citar(origem_a)} --remover")
+                                   + " e rode a entrega de novo.")
         anexos.append((origem_a, a["sha256"]))
 
     somam = _soma_dos_anexos(gate, medida, [o for o, _h in anexos])
     if somam:
         return _recusa_entrega(st, "anexo_e_peca",
                                _msg_soma_dos_anexos(somam, gate._SOBREPOSICAO_PECA)
-                               + " Retire o registro do anexo com `estado_peca.py anexo --arquivo "
-                               "<arquivo> --remover` e rode a entrega de novo.")
+                               + " Retire o registro do anexo com "
+                               + _codigo(f"estado_peca.py anexo --state {_citar(os.path.abspath(args.state))} "
+                                         "--arquivo <arquivo> --remover")
+                               + " e rode a entrega de novo. " + FRASE_MARCADOR)
     copias = [(canonico, hash_canonico)] + anexos
     nomes = [os.path.basename(o).lower() for o, _h in copias]
     if len(set(nomes)) != len(nomes):

@@ -60,6 +60,9 @@ import os
 import sys
 from urllib.parse import urlparse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from shell_seguro import FRASE_MARCADOR
+
 from achado_contract import (FONTES_PADRAO, cadastro_incompleto_para_confirmar, carregar_json,
                              sha256_texto, texto)
 
@@ -521,6 +524,20 @@ def mensagem_conferencia(e=None):
 MENSAGEM_CONFERENCIA = mensagem_conferencia()
 
 
+def _origem_do_item(achado):
+    '(conector, [conectores]) da lista fechada de origem, ou None sem a lista ao lado ou sem'
+
+    try:
+        import origem_conector
+    except Exception:
+        return None
+    d = achado.get("discovery")
+    if not isinstance(d, dict) or not d.get("provider"):
+        return None
+    primeiro, demais, _avisos = origem_conector.da_descoberta(d)
+    return primeiro, demais
+
+
 def itens_da_tela(dados):
     'Itens no formato de entrada da tela de conferência: id, tipo e o CONTEÚDO que a tela'
 
@@ -549,6 +566,12 @@ def itens_da_tela(dados):
             item["maquina"] = {"fonte": maquina[0], "em": maquina[1]}
         if tipo_ancora == "nenhuma" or not conteudo["texto"]:
             item["so_veto"] = True
+
+
+
+        origem = _origem_do_item(achado)
+        if origem:
+            item["conector"], item["conectores"] = origem
         saida.append(item)
     return saida
 
@@ -631,7 +654,7 @@ def main():
                               "`registrar_confirmacao_manual.py achados.json --recibo "
                               "<envelope.json> -o achados.json`. Veto dito na conversa: "
                               "`--lista` com `--nao-confere` (e `--quem-conferiu` se não foi o "
-                              "advogado); confirmação por ali não é gravada."),
+                              "advogado); confirmação por ali não é gravada. " + FRASE_MARCADOR),
                           "resumo": f"{contagem(_para_conferir(dados)[0])} a conferir: mostre "
                                     f"`texto_conversa` ao advogado como está"}
         if incompletos:

@@ -2593,7 +2593,7 @@ def _verificar_marca_identidade(diretorio, perfil, conferir_escritorio=True):
             "TIMBRADO DE OUTRO ADVOGADO — o pacote em identidade/ pertence a outra conta; "
             "chame perfil_do_advogado(parte=\"identidade\") de novo e grave com "
             "`perfil_advogado.py --gravar-identidade <zip>`; a peça não sai com o timbrado "
-            "de outra pessoa.")
+            "de outra pessoa. " + _frase_marcador())
 
 
 
@@ -2603,7 +2603,7 @@ def _verificar_marca_identidade(diretorio, perfil, conferir_escritorio=True):
             "estava ilegível, e por isso não ficou registrado de quem ele é. Chame "
             "perfil_do_advogado(parte=\"identidade\") de novo e grave com "
             "`perfil_advogado.py --gravar-identidade <zip>`; agora que o perfil abre, a "
-            "gravação registra o dono e esta recusa não se repete.")
+            "gravação registra o dono e esta recusa não se repete. " + _frase_marcador())
 
 
 def dir_identidade(perfil, dir_templates=None):
@@ -2948,6 +2948,26 @@ def _dir_do_escritorio(escritorio):
     return dir_identidade_propria(escritorio)
 
 
+def _frase_marcador():
+    """`shell_seguro.FRASE_MARCADOR` (o marcador vai nu no comando; a frase diz como trocá-lo)."""
+    try:
+        from shell_seguro import FRASE_MARCADOR
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from shell_seguro import FRASE_MARCADOR
+    return FRASE_MARCADOR
+
+
+def _citar_sh(valor):
+    """`shell_seguro.citar`: o valor conhecido sai como uma palavra literal do bash."""
+    try:
+        from shell_seguro import citar
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from shell_seguro import citar
+    return citar(valor)
+
+
 def _id_do_escritorio(perfil):
     """Id do escritório de que `perfil` é a visão; sem `_escritorio`, é o principal."""
     marca = perfil.get("_escritorio") if isinstance(perfil, dict) else None
@@ -2960,9 +2980,10 @@ def _passo_gravar_identidade(escritorio=ID_PRINCIPAL):
     """Texto do «chame ... e grave com ...» no escritório certo."""
     if escritorio in (None, ID_PRINCIPAL):
         return ("chame perfil_do_advogado(parte=\"identidade\") e grave com "
-                "`perfil_advogado.py --gravar-identidade <zip>`")
+                "`perfil_advogado.py --gravar-identidade <zip>` (" + _frase_marcador() + ")")
     return (f"chame perfil_do_advogado(parte=\"identidade\", escritorio=\"{escritorio}\") e grave com "
-            f"`perfil_advogado.py --gravar-identidade <zip> --escritorio {escritorio}`")
+            f"`perfil_advogado.py --gravar-identidade <zip> --escritorio {_citar_sh(escritorio)}` "
+            f"({_frase_marcador()})")
 
 
 
@@ -3058,7 +3079,7 @@ def conferir_pacote_identidade(diretorio=None):
             "digital de cada arquivo, então não dá para conferir se ele continua sendo o "
             "que o Dissero serviu. Chame perfil_do_advogado(parte=\"identidade\") e grave "
             "com `perfil_advogado.py --gravar-identidade <zip>`. A peça sai normalmente; "
-            "depois de regravar, esta conferência passa a valer.")
+            "depois de regravar, esta conferência passa a valer. " + _frase_marcador())
     em_disco = set(_partes_gravadas(diretorio))
     no_manifesto = set(hashes)
     faltando = sorted(no_manifesto - em_disco)
@@ -3095,7 +3116,7 @@ def _exigir_pacote_integro(diretorio):
             "são mais os que o Dissero serviu (" + detalhe + "). Cabeçalho e rodapé não se "
             "escrevem nem se ajustam à mão. Chame perfil_do_advogado(parte=\"identidade\") e "
             "grave com `perfil_advogado.py --gravar-identidade <zip>`; a peça não sai com um "
-            "timbrado remendado.")
+            "timbrado remendado. " + _frase_marcador())
     if estado == "sem_manifesto" and diretorio not in _AVISADOS_SEM_MANIFESTO:
         _AVISADOS_SEM_MANIFESTO.add(diretorio)
         try:
@@ -3408,13 +3429,14 @@ def estado_da_identidade(perfil, escritorio=None):
     if escritorio == ID_PRINCIPAL:
         proximo = ("chame perfil_do_advogado(parte=\"identidade\") e rode `perfil_advogado.py --gravar-identidade "
                    "<endereço>` com o endereço da resposta, nesta mesma sessão; depois `--status` tem de dizer "
-                   "identidade_pendente: false. Não peça o Word de novo ao advogado.")
+                   "identidade_pendente: false. Não peça o Word de novo ao advogado. " + _frase_marcador())
         avulsas = [t for t in ("assinatura", "brasao") if _get(perfil, f"identidade_visual.{t}")]
     else:
         proximo = (f"chame perfil_do_advogado(parte=\"identidade\", escritorio=\"{escritorio}\") e rode "
-                   f"`perfil_advogado.py --gravar-identidade <endereço> --escritorio {escritorio}` com o "
+                   f"`perfil_advogado.py --gravar-identidade <endereço> --escritorio {_citar_sh(escritorio)}` com o "
                    "endereço da resposta, nesta mesma sessão; depois `--status` tem de dizer "
-                   "identidade_pendente: false para este escritório. Não peça o Word de novo ao advogado.")
+                   "identidade_pendente: false para este escritório. Não peça o Word de novo ao advogado. "
+                   + _frase_marcador())
         avulsas = []
     proprio = _get(perfil, "identidade_visual.timbrado") == "proprio"
     if not proprio and not avulsas:
@@ -3627,7 +3649,7 @@ CONECTORES_DA_CASA = ("eluxi", "zetema", "cnpja")
 CONECTORES_DA_CASA_INTEGRADOS = ("jurisprudenciaia",)
 CONECTORES_DA_CASA_FORA_DO_PERFIL = ("fons",)
 CONECTORES_DO_INVENTARIO = CONECTORES_DA_CASA + CONECTORES_DA_CASA_INTEGRADOS + CONECTORES_DA_CASA_FORA_DO_PERFIL + (
-    "jusratio", "iajus", "juspilot", "jusia", "minutaia", "fundamentaia", "fidelia",
+    "jusratio", "nous", "iajus", "juspilot", "jusia", "minutaia", "fundamentaia", "fidelia",
     "jurisprudencias_ai", "exordial", "jurisconsulto", "wikijuridica", "mcp_ai")
 _RX_FONTE_RUN = re.compile(r'<w:rFonts\b[^>]*\bw:ascii="([^"]+)"')
 

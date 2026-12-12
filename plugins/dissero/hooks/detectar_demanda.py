@@ -31,6 +31,11 @@
 
 
 import sys, os, json, re, unicodedata
+try:
+    from shell_seguro import FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import FRASE_MARCADOR
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -736,9 +741,9 @@ def opcao_especialistas(prompt):
     ditos = [estado]
     acao = "ligar" if estado == "ligado" else "desligar"
     return (f"O advogado disse a frase para {acao} os agentes especialistas neste caso. Grave a opção com as palavras "
-            f"dele (`escolha_especialistas.py registrar --estado {ditos[0]} --palavras \"<o que ele escreveu>\"`, na "
+            f"dele (`escolha_especialistas.py registrar --estado {ditos[0]} --palavras <o que ele escreveu>`, na "
             "skill de petição ou na de caso complexo, com a raiz do caso registrada) e siga a regra de disparo: "
-            "`carregar_recurso` de `dissero-orquestrador/references/acervo/papeis/disparo.md`.")
+            "`carregar_recurso` de `dissero-orquestrador/references/acervo/papeis/disparo.md`. " + FRASE_MARCADOR)
 
 
 def montar_contexto(prompt):

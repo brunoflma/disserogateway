@@ -96,6 +96,10 @@ except Exception:
 
 
 
+from shell_seguro import citar as _q, codigo as _codigo, FRASE_MARCADOR
+
+
+
 
 ARQUIVO = "VERIFICACAO_CITACOES.json"
 SCHEMA = "dsr.verificacao_citacoes.v1"
@@ -2087,7 +2091,8 @@ def registrar_orcamento(session_id, pasta, n_lotes, documento):
     alvo, origem = _aval._caminho(_aval.NOME_AVAL, session_id, None, env=_aval.ENV_AVAL)
     if origem == "cwd":
         return False, ("a raiz do caso não está registrada: o gate procuraria o aval em outra pasta. "
-                       "Rode `caso_raiz.py registrar --raiz <pasta do caso> --session-id <id>` e planeje de novo")
+                       "Rode " + _codigo("caso_raiz.py registrar --raiz <pasta do caso> --session-id " + _q(session_id))
+                       + " e planeje de novo. " + FRASE_MARCADOR)
     agora = datetime.datetime.now().isoformat(timespec="seconds")
     d = None
     if os.path.exists(alvo):
@@ -3485,11 +3490,11 @@ def registrar(pasta, k, devolucao_texto, agente_id, modo="subagente", texto_atua
     else:
         st = _estado_da_peca(pasta)
         risco = (st or {}).get("risco")
-        cmd = (f'etapa_tentada.py registrar --pasta "{os.path.abspath(pasta)}" --etapa verificacao '
-               '--motivo sem_subagente --detalhe "<o que faltou>"')
+        cmd = _codigo(f'etapa_tentada.py registrar --pasta {_q(os.path.abspath(pasta))} --etapa verificacao '
+                      '--motivo sem_subagente --detalhe <o que faltou>')
         if risco not in ("alto", "baixo"):
             raise Recusa("sem o risco da peça legível, a verificação em série não vale: registre a etapa "
-                         f"de verificação como tentada sem subagente ({cmd})")
+                         f"de verificação como tentada sem subagente ({cmd}). {FRASE_MARCADOR}")
         if risco != "baixo":
             raise Recusa("peça de risco alto não se verifica em série: a verificação exige o agente "
                          "verificador independente; sem a ferramenta de subagente, registre a etapa como "
@@ -3680,7 +3685,7 @@ def registrar(pasta, k, devolucao_texto, agente_id, modo="subagente", texto_atua
 
 
         res["faltaram"] = sorted(faltaram)
-        res["pedido_das_faltantes"] = (f'python "{script}" pedido --pasta "{os.path.abspath(pasta)}" '
+        res["pedido_das_faltantes"] = (f'python {_q(script)} pedido --pasta {_q(os.path.abspath(pasta))} '
                                        f'--lote {lote["k"]} --so-faltantes --arquivo')
     if mantidos:
         res["mantidos"] = mantidos
@@ -4212,7 +4217,7 @@ def _pedidos_a_refazer(pasta, plano, fora=()):
         if not ids:
             continue
         out.append({"lote": lote["k"], "ids": ids,
-                    "comando": f'python "{script}" pedido --pasta "{os.path.abspath(pasta)}" --lote {lote["k"]} '
+                    "comando": f'python {_q(script)} pedido --pasta {_q(os.path.abspath(pasta))} --lote {lote["k"]} '
                                "--arquivo"})
     return out
 
@@ -4790,8 +4795,8 @@ def gravar_pedido(pasta, k, texto):
     devolucao = os.path.join(os.path.abspath(pasta), "devolucao-lote%d.md" % int(k))
     script = os.path.abspath(__file__)
     return {"arquivo": destino, "lote": int(k), "bytes": len(texto.encode("utf-8")), "devolucao": devolucao,
-            "registrar": (f'python "{script}" registrar --pasta "{os.path.abspath(pasta)}" --lote {int(k)} '
-                          f'--devolucao "{devolucao}" --agente-id <id do agente que voltou>')}
+            "registrar": (f'python {_q(script)} registrar --pasta {_q(os.path.abspath(pasta))} --lote {int(k)} '
+                          f'--devolucao {_q(devolucao)} --agente-id <id do agente que voltou>')}
 
 
 def gravar_pedido_curto(pasta, k, so_faltantes=False):
@@ -4812,11 +4817,11 @@ def gravar_pedido_curto(pasta, k, so_faltantes=False):
     prompt = cab + INSTRUCAO_ARQUIVO.format(arquivo=destino) + "\n\n" + INSTRUCAO_DEVOLUCAO
     devolucao = os.path.join(os.path.abspath(pasta), "devolucao-lote%d.md" % int(lote["k"]))
     script = os.path.abspath(__file__)
-    base = f'python "{script}" registrar --pasta "{os.path.abspath(pasta)}" --lote {int(lote["k"])} '
+    base = f'python {_q(script)} registrar --pasta {_q(os.path.abspath(pasta))} --lote {int(lote["k"])} '
     return {"arquivo": destino, "lote": int(lote["k"]), "bytes": os.path.getsize(destino), "prompt": prompt,
             "registrar": base + "--agente-id <id do agente que voltou>",
             "devolucao": devolucao,
-            "registrar_por_arquivo": base + f'--devolucao "{devolucao}" --agente-id <id do agente que voltou>',
+            "registrar_por_arquivo": base + f'--devolucao {_q(devolucao)} --agente-id <id do agente que voltou>',
             "nota": NOTA_PEDIDO_CURTO}
 
 
@@ -5101,9 +5106,10 @@ def _situacao_da_cli(sit, pasta, com_tabela=False):
         ids = " ".join(f"--id {x['id']}" for x in sit["ressalvas_a_ler"])
         out["pergunta_ressalva"] = PERGUNTA_RESSALVA.format(
             lista="; ".join(x["citacao"] for x in sit["ressalvas_a_ler"]))
-        out["comando_ressalva_lida"] = (f'python "{os.path.abspath(__file__)}" ressalva-lida --pasta '
-                                        f'"{os.path.abspath(pasta)}" {ids} --palavras "<a resposta dele, como '
-                                        f'ele escreveu>"  (só depois de mostrar as ressalvas e fazer a pergunta)')
+        out["comando_ressalva_lida"] = (f'python {_q(os.path.abspath(__file__))} ressalva-lida --pasta '
+                                        f'{_q(os.path.abspath(pasta))} {ids} --palavras <a resposta dele, como '
+                                        f'ele escreveu>  (só depois de mostrar as ressalvas e fazer a pergunta; '
+                                        f'{FRASE_MARCADOR})')
     return out
 
 
@@ -5195,7 +5201,7 @@ def main(argv=None):
                 "tipo_do_agente": TIPO_AGENTE,
                 "lotes": [{"k": l["k"], "tipo": l["tipo"], "tribunal": l["tribunal"], "ids": l["ids"],
                            "modelo": modelo_do_lote(plano, l),
-                           "comando": f'python "{script}" pedido --pasta "{a.pasta}" --lote {l["k"]} --arquivo'}
+                           "comando": f'python {_q(script)} pedido --pasta {_q(a.pasta)} --lote {l["k"]} --arquivo'}
                           for l in plano.get("lotes") or []]}, codigo)
         if a.cmd == "pedido":
             texto_pedido = pedido(a.pasta, a.lote, so_faltantes=a.so_faltantes)

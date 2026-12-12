@@ -38,6 +38,12 @@ import os
 import sys
 
 try:
+    from shell_seguro import FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import FRASE_MARCADOR
+
+try:
     import caso_raiz
 except Exception:
     caso_raiz = None
@@ -145,7 +151,7 @@ def resolver(perfil, cwd=None, explicito=None, session_id=None, modulo=None):
                 f"ESCRITÓRIO DO CASO NÃO EXISTE MAIS — o caso foi registrado para "
                 f"«{reg.get('nome_curto') or eid}», que não está mais no perfil. Pergunte ao "
                 f"advogado com escritorio_do_caso.py pergunta e troque com escritorio_do_caso.py "
-                f"trocar <id> --confirmado --escopo \"<palavras dele>\".")
+                f"trocar <id> --confirmado --escopo <palavras dele>. {FRASE_MARCADOR}")
         pedido = explicito or env
         if pedido and pedido != eid:
             origem = "--escritorio" if explicito else ENV_ESCRITORIO
@@ -154,7 +160,7 @@ def resolver(perfil, cwd=None, explicito=None, session_id=None, modulo=None):
                 f"«{reg.get('nome_curto') or eid}» e {origem} pede "
                 f"«{_nome_curto(pa, perfil, pedido)}». Nada foi gerado. Se o advogado quer mesmo "
                 f"trocar, com o sim dele: escritorio_do_caso.py trocar {pedido} --confirmado "
-                f"--escopo \"<palavras dele>\"; senão, rode sem {origem}.")
+                f"--escopo <palavras dele>; senão, rode sem {origem}. {FRASE_MARCADOR}")
         return eid
     if explicito:
         return explicito
@@ -294,7 +300,7 @@ def main(argv=None):
             return _recusa(
                 f"ESCRITÓRIO JÁ ESCOLHIDO — este caso é do escritório «{atual.get('nome_curto') or atual.get('escritorio')}». "
                 f"Para trocar, com o sim do advogado: escritorio_do_caso.py trocar {args.id} "
-                f"--confirmado --escopo \"<palavras dele>\".")
+                f"--confirmado --escopo <palavras dele>. {FRASE_MARCADOR}")
         if not atual:
             _gravar(raiz, _registro(pa, perfil, raiz, args.id))
         print(f"escritório do caso: {_nome_curto(pa, perfil, args.id)}")

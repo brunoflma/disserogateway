@@ -44,6 +44,11 @@
 
 
 import sys, os, json, time, argparse
+try:
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -207,8 +212,8 @@ def _gravar(alvo, reg):
 
 
 def _comando_registro(session_id):
-    return (f"python scripts/autorizar_subagentes.py --session-id {session_id} "
-            f"--max-simultaneos N --ondas N --escopo \"<palavras do advogado>\"")
+    return (f"python scripts/autorizar_subagentes.py --session-id {_citar(session_id)} "
+            f"--max-simultaneos N --ondas N --escopo <palavras do advogado>")
 
 
 def somar(alvo, session_id, agentes, escopo, ts=None):
@@ -231,7 +236,8 @@ def somar(alvo, session_id, agentes, escopo, ts=None):
             motivo = "o aval registrado não traz session_id"
         return {"ok": False, "erro": "sem_aval_vigente", "caminho": alvo,
                 "detalhe": f"--somar só acresce a um aval VIGENTE desta sessão ({motivo}). Com o "
-                           "aval expresso do advogado, registre o aval pelo comando normal",
+                           "aval expresso do advogado, registre o aval pelo comando normal (troque os N "
+                           "pelos números que ele autorizou). " + FRASE_MARCADOR,
                 "comando": _comando_registro(session_id.strip())}, 2
     ja = contar_disparos(caminho_ledger(alvo), session_id)
     anterior = teto_do_aval(d)

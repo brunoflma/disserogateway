@@ -101,6 +101,16 @@ except Exception:
 
 
 
+
+
+try:
+    from shell_seguro import (citar as _citar, codigo as _codigo, citar_partes as _citar_partes,
+                              FRASE_MARCADOR as _FRASE_MARCADOR, com_frase_marcador as _com_frase)
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import (citar as _citar, codigo as _codigo, citar_partes as _citar_partes,
+                              FRASE_MARCADOR as _FRASE_MARCADOR, com_frase_marcador as _com_frase)
+
 try:
     import caso_raiz as _caso_raiz
 except Exception:
@@ -165,10 +175,10 @@ def no_caso(caminho, session_id=None):
         elif origem == "atual":
             motivo += ("A última pasta registrada pode ser de outra sessão ou de outro caso, e "
                        "não é usada. ")
-        motivo += (f"Passe o caminho completo do arquivo (\"<pasta do caso>/{caminho}\"). Ou "
-                   f"repita o comando com --session-id <id da sessão>, depois de registrar a "
-                   f"pasta com `caso_raiz.py registrar --raiz \"<pasta do caso>\" --session-id "
-                   f"<id da sessão>`.")
+        motivo += (f"Passe o caminho completo do arquivo ({_codigo(_citar_partes('<pasta do caso>/' + caminho))}). "
+                   f"Ou repita o comando com --session-id <id da sessão>, depois de registrar a "
+                   f"pasta com `caso_raiz.py registrar --raiz <pasta do caso> --session-id "
+                   f"<id da sessão>`. {_FRASE_MARCADOR}")
         raise CaminhoRecusado("caso_nao_resolvido", motivo)
     no_raiz = os.path.join(raiz, caminho)
     try:
@@ -181,8 +191,8 @@ def no_caso(caminho, session_id=None):
             f"«{caminho}» existe na pasta corrente ({os.path.abspath(caminho)}) e na pasta "
             f"do caso ({no_raiz}), como arquivos diferentes. Passe o caminho completo do arquivo "
             f"que deve ser julgado: no `estado_peca.py pode-entregar`, o status por "
-            f"`--conselho-status \"{no_raiz}\"` e o registro de trabalho por "
-            f"DSR_PROV_LEDGER=\"<pasta do caso>/PROVENIENCIA.jsonl\"; no `conselho_gate.py`, o "
+            f"{_codigo('--conselho-status ' + _citar(no_raiz))} e o registro de trabalho por "
+            f"{_codigo('DSR_PROV_LEDGER=' + _citar(os.path.join(raiz, 'PROVENIENCIA.jsonl')))}; no `conselho_gate.py`, o "
             f"status como argumento e o registro por `--proveniencia`. A cópia da pasta corrente "
             f"costuma nascer de subagente que rodou antes de a pasta do caso ser registrada "
             f"(`caso_raiz.py registrar`): se for desta sessão, confira e apague-a."))
@@ -430,6 +440,19 @@ def ativo(st, state_path, assento):
                   os.environ.get("DSR_TRANSCRIPTS_DIR") or None)
 
 
+def _com_frase_nos_motivos(f):
+    'Os motivos da função com `FRASE_MARCADOR` no que trouxer marcador: chamada sem o caminho do'
+
+    import functools
+
+    @functools.wraps(f)
+    def g(*a, **k):
+        r = f(*a, **k)
+        return [_com_frase(m) if isinstance(m, str) else m for m in r] if isinstance(r, list) else r
+    return g
+
+
+@_com_frase_nos_motivos
 def _ata_confere(st, ledger=None, transcritos=None, estado="<caso>/CONSELHO_STATUS.json"):
     'O que a ata diz contra o estado: por estrutura, sempre; com o registro (`ledger`, sob'
 
@@ -444,7 +467,7 @@ def _ata_confere(st, ledger=None, transcritos=None, estado="<caso>/CONSELHO_STAT
 
 
     ev, m = _eventos(st), []
-    novo = f'Submeta a peça de novo à turma com `conselho_sessao.py novo-ciclo --state "{estado}"`.'
+    novo = f"Submeta a peça de novo à turma com {_codigo('conselho_sessao.py novo-ciclo --state ' + _citar_partes(estado))}."
     tipos = [e.get("tipo") for e in ev]
     if estado_novo(st) and ("reabertura" in tipos or "revisao_de_voto" in tipos):
         m.append("reabertura_em_estado_novo: a ata tem reabertura ou revisão de voto do art. 942 "
@@ -529,12 +552,12 @@ def peca_julgada(st, state_path, peca_state=None, conferir=True):
 
 
 
+    adotar = _codigo("estado_peca.py canonico --state " + _citar(ps) + ' --arquivo <o .docx da peça> --adotar')
     remedio = (f"Se o registro da peça existe noutro lugar, passe-o com --peca-state. Se a peça foi "
                f"editada fora do fluxo (o .docx alterado à mão) e o advogado pediu para adotá-la "
-               f"como a peça vigente: `estado_peca.py canonico --state \"{ps}\" --arquivo "
-               f"\"<peça>.docx\" --adotar`. Ele cria o registro mínimo da peça, carimba a impressão "
+               f"como a peça vigente: {adotar}. Ele cria o registro mínimo da peça, carimba a impressão "
                f"do arquivo e anota que ela foi adotada depois de editada fora do fluxo; o lint e o "
-               f"Conselho passam a julgar esse arquivo.")
+               f"Conselho passam a julgar esse arquivo. {_FRASE_MARCADOR}")
     if _s(peca_state) and not os.path.isfile(ps):
         raise PecaRecusada("peca_nao_localizada", f"o PECA_STATE indicado não existe: {ps}. " + remedio)
     if os.path.isfile(ps):
@@ -554,7 +577,8 @@ def peca_julgada(st, state_path, peca_state=None, conferir=True):
                     f"a peça canônica ({alvo}) não é a que o PECA_STATE carimbou (hash_canonico "
                     f"{'ausente' if not _s(pst.get('hash_canonico')) else 'diferente'}): ela mudou "
                     f"depois do carimbo. Confira a versão com o advogado e recarimbe com "
-                    f"`estado_peca.py canonico --arquivo \"{alvo}\"` antes de lintear."))
+                    f"{_codigo('estado_peca.py canonico --state ' + _citar(ps) + ' --arquivo ' + _citar(alvo))} "
+                    f"antes de lintear."))
             return alvo, sha, "arquivo_canonico", pst, base
         art = _s(_d(_d(pst.get("fases")).get("visual_law")).get("artefato"))
         alvo = art if os.path.isabs(art) else os.path.join(base, art)
@@ -943,7 +967,7 @@ def _correcoes(st, ledger_path, session_id, transcritos, estado):
             m.append(f"correcao_de_agente: o assento {a} votou como '{o}', que tem proveniência "
                      f"real, e o id gravado passou a '{n}'. A correção é só de id gravado errado; "
                      f"trocar o id troca quem votou. Submeta a peça de novo à turma com "
-                     f"`conselho_sessao.py novo-ciclo --state \"{estado}\"`.")
+                     f"{_codigo('conselho_sessao.py novo-ciclo --state ' + _citar_partes(estado))}.")
     return m
 
 
@@ -984,6 +1008,7 @@ def _fim_defasado(st, emissoes):
         and not (_int(e.get("eventos_len")) and e["eventos_len"] < proc) for e in fim)
 
 
+@_com_frase_nos_motivos
 def _verificar_painel(st, estado="<caso>/CONSELHO_STATUS.json"):
     'Regimento §3: o painel é por fase, e reexibido a cada movimento. O gate confere uma'
 
@@ -1004,8 +1029,8 @@ def _verificar_painel(st, estado="<caso>/CONSELHO_STATUS.json"):
     if nunca_declaradas:
         return [f"painel (§3): fase(s) do rito NUNCA DECLARADAS: {', '.join(nunca_declaradas)} — "
                 f"sem o snapshot no histórico o passo do stepper fica INERTE (o advogado clica e "
-                f"nada acontece). Declare cada fase com `conselho_sessao.py fase "
-                f"--state \"{estado}\" --fase …` e emita o painel: ele é por "
+                f"nada acontece). Declare cada fase com "
+                f"{_codigo('conselho_sessao.py fase --state ' + _citar_partes(estado) + ' --fase …')} e emita o painel: ele é por "
                 f"fase, e reexibido a cada movimento"]
     passos = list(PASSOS_CANONICOS)
 
@@ -1014,8 +1039,8 @@ def _verificar_painel(st, estado="<caso>/CONSELHO_STATUS.json"):
     cobertas = {_stepkey(_s(e.get("fase"))) for e in emissoes if isinstance(e, dict) and _s(e.get("fase"))}
     if not cobertas:
         return ["painel (§3) NÃO EMITIDO: o advogado precisa VER a turma deliberando, não só o "
-                f"resultado. Rode `painel_fragmento.py --state \"{estado}\" "
-                "--registrar` e exiba a saída pela via da superfície: o painel é por fase, e "
+                f"resultado. Rode {_codigo('painel_fragmento.py --state ' + _citar_partes(estado) + ' --registrar')} "
+                "e exiba a saída pela via da superfície: o painel é por fase, e "
                 "reexibido a cada movimento (regimento §3 item 7)"]
 
     faltando = [p for p in passos if p not in cobertas]
@@ -1028,10 +1053,9 @@ def _verificar_painel(st, estado="<caso>/CONSELHO_STATUS.json"):
     if _fim_defasado(st, emissoes):
         return ["painel_defasado: o painel da decisão (passo 'fim') foi emitido antes do estado "
                 "atual, com menos votos que os registrados ou antes da última proclamação, e o "
-                "advogado viu outro placar. Reemita-o com `painel_fragmento.py --state "
-                f"\"{estado}\" --registrar`, mostre-o e declare com "
-                f"`conselho_sessao.py exibir --state \"{estado}\" --superficie "
-                "widget|artifact|arquivo --fase fim`"]
+                "advogado viu outro placar. Reemita-o com "
+                f"{_codigo('painel_fragmento.py --state ' + _citar_partes(estado) + ' --registrar')}, mostre-o e declare com "
+                f"{_codigo('conselho_sessao.py exibir --state ' + _citar_partes(estado) + ' --superficie widget|artifact|arquivo --fase fim')}"]
 
 
 
@@ -1050,8 +1074,8 @@ def _verificar_painel(st, estado="<caso>/CONSELHO_STATUS.json"):
                 f"ferramenta de widget da superfície; sem ela, enviando o PAINEL_CONSELHO.html ao "
                 f"advogado pela ferramenta de arquivo da sessão, declarado na conversa, que se "
                 f"registra como 'arquivo'; no Cowork, o live artifact, como 'artifact') e registre "
-                f"com `conselho_sessao.py exibir --state \"{estado}\" "
-                f"--superficie widget|artifact|arquivo --fase <fase>`"]
+                f"com {_codigo('conselho_sessao.py exibir --state ' + _citar_partes(estado) + ' --superficie widget|artifact|arquivo --fase <fase>')}. "
+                f"{_FRASE_MARCADOR}"]
     return []
 
 
@@ -1060,6 +1084,7 @@ def _verificar_painel(st, estado="<caso>/CONSELHO_STATUS.json"):
 PASSOS_LIGHT = ("distribuicao", "votacao", "fim")
 
 
+@_com_frase_nos_motivos
 def _verificar_painel_light(st, estado="<caso>/CONSELHO_STATUS.json"):
     'O painel da Revisão Light em risco alto: emitido e exibido nos três passos, e o da decisão'
 
@@ -1068,7 +1093,7 @@ def _verificar_painel_light(st, estado="<caso>/CONSELHO_STATUS.json"):
                 if isinstance(e, dict)]
     exibicoes = [e for e in (painel.get("exibicoes") if isinstance(painel.get("exibicoes"), list) else [])
                  if isinstance(e, dict)]
-    cmd = f"painel_fragmento.py --state \"{estado}\" --registrar"
+    cmd = _codigo(f"painel_fragmento.py --state {_citar_partes(estado)} --registrar")
     sem = [p for p in PASSOS_LIGHT if p not in {_stepkey(_s(e.get("fase"))) for e in emissoes}]
     atual = _stepkey(_s(st.get("fase")))
     passou = [p for p in sem if atual in PASSOS_LIGHT and PASSOS_LIGHT.index(p) < PASSOS_LIGHT.index(atual)]
@@ -1076,20 +1101,21 @@ def _verificar_painel_light(st, estado="<caso>/CONSELHO_STATUS.json"):
 
         return [f"painel_light_nao_emitido: o painel da Revisão Light não foi emitido em {', '.join(sem)}, e "
                 f"{', '.join(passou)} já passou: o painel dela não se emite mais. O remédio é refazer a revisão "
-                f"no ciclo seguinte (`conselho_sessao.py novo-ciclo --state \"{estado}\"`), emitindo e "
+                f"no ciclo seguinte ({_codigo('conselho_sessao.py novo-ciclo --state ' + _citar_partes(estado))}), emitindo e "
                 f"mostrando o painel a cada movimento"]
     if sem:
         return [f"painel_light_nao_emitido: o painel da Revisão Light não foi emitido em {', '.join(sem)}. "
-                f"Rode `{cmd}` a cada movimento (abertura, cada mandato, decisão) e mostre-o ao advogado"]
+                f"Rode {cmd} a cada movimento (abertura, cada mandato, decisão) e mostre-o ao advogado"]
     if _fim_defasado(st, emissoes):
         return ["painel_defasado: o painel da decisão da Revisão Light foi emitido antes do último mandato ou "
-                f"da proclamação. Reemita-o com `{cmd}`, mostre-o e declare com `conselho_sessao.py exibir "
-                f"--state \"{estado}\" --superficie widget|artifact|arquivo --fase fim`"]
+                f"da proclamação. Reemita-o com {cmd}, mostre-o e declare com "
+                f"{_codigo('conselho_sessao.py exibir --state ' + _citar_partes(estado) + ' --superficie widget|artifact|arquivo --fase fim')}"]
     sem = [p for p in PASSOS_LIGHT if p not in {_stepkey(_s(e.get("fase"))) for e in exibicoes}]
     if sem:
         return [f"painel_light_nao_exibido: o painel da Revisão Light foi emitido e não exibido em "
-                f"{', '.join(sem)}. Mostre-o pela via da superfície e declare com `conselho_sessao.py exibir "
-                f"--state \"{estado}\" --superficie widget|artifact|arquivo --fase <fase>`"]
+                f"{', '.join(sem)}. Mostre-o pela via da superfície e declare com "
+                f"{_codigo('conselho_sessao.py exibir --state ' + _citar_partes(estado) + ' --superficie widget|artifact|arquivo --fase <fase>')}. "
+                f"{_FRASE_MARCADOR}"]
     return []
 
 
@@ -1431,7 +1457,7 @@ def julgar_light(st, args, lint_ok, pend):
     contado = "devolvido" if dev else "aprovado"
     if fase != contado:
         return _erro([f"resultado_contra_placar: a Revisão Light proclamou '{fase}', e o veto dá {contado} "
-                      f"({placar}). Submeta a peça de novo com `conselho_sessao.py novo-ciclo --state \"{estado}\"`."],
+                      f"({placar}). Submeta a peça de novo com {_codigo('conselho_sessao.py novo-ciclo --state ' + _citar_partes(estado))}."],
                      1, "resultado_contra_placar")
     if dev:
         devs = [f"[{_NOMES_ASSENTO[a]}] {cad[a]['fundamentacao'] if a in cad else rel['fundamentacao']}"
@@ -1524,16 +1550,16 @@ def main():
         votado = _voto_registrado(st)
         if votado is not None:
             estado = os.path.abspath(args.status)
-            abrir = (f'conselho_sessao.py abrir --state "{estado}" --peca "{st.get("peca")}" '
-                     f'--risco {risco} --autor-id "{st.get("autor_id")}"'
-                     + (f' --session-id "{_s(st.get("session_id"))}"'
+            abrir = (f'conselho_sessao.py abrir --state {_citar_partes(estado)} --peca {_citar(st.get("peca"))} '
+                     f'--risco {risco} --autor-id {_citar(st.get("autor_id"))}'
+                     + (f' --session-id {_citar(_s(st.get("session_id")))}'
                         if _s(st.get("session_id")) else ""))
             return _erro([f"dispensa_com_voto: o conselho está dispensado, mas há voto registrado "
                           f"no ciclo {votado[0]} (assento {votado[1]}). Esse estado não sai do "
                           f"`conselho_sessao.py`: o `dispensar` recusa sessão votada, e voto não "
                           f"se registra depois da dispensa. Para a turma deliberar, abra a "
-                          f"sessão de novo sem a dispensa: remova \"{estado}\" e rode "
-                          f"`{abrir}`."],
+                          f"sessão de novo sem a dispensa: remova {_citar_partes(estado)} e rode "
+                          f"{_codigo(abrir)}."],
                          1, "dispensa_com_voto")
         if not _s(st.get("conselho_dispensado_justificativa")):
             motivos.append("conselho_dispensado exige 'conselho_dispensado_justificativa' "
@@ -1642,7 +1668,7 @@ def main():
     if fase in ("aprovado", "devolvido") and fase != contado:
         return _erro([f"resultado_contra_placar: a turma proclamou '{fase}', mas os votos contados "
                       f"dão {placar}, que é {contado}. A decisão gravada não vale: submeta a peça "
-                      f"de novo à turma com `conselho_sessao.py novo-ciclo --state \"{estado}\"`."],
+                      f"de novo à turma com {_codigo('conselho_sessao.py novo-ciclo --state ' + _citar_partes(estado))}."],
                      1, "resultado_contra_placar")
     if devolver >= aprovar:
         devs = [f"[{v['assento']}] {v['fundamentacao']}" for v in votos if v["voto"] == "devolver"]

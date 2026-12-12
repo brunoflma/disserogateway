@@ -100,6 +100,8 @@ MARCAS_PESQUISA_LIBERADAS = (
     "Zetema", "JurisprudênciaIA", "JurisprudenciaIA", "IAJus", "IAJUS", "Jusratio", "JusIA", "Jus IA",
     "MinutaIA", "Fidelia", "FundamentaIA", "Fundamenta IA", "Juspilot", "Jurisprudências.ai",
     "Exordial", "Jurisconsulto", "Wikijurídica", "Jusbrasil",
+
+    "NOUS", "NOUS Pesquisa", "MCP.ai",
 )
 
 _SUBS = [(re.compile(rx, re.IGNORECASE), novo) for rx, novo in SUBSTITUICOES]

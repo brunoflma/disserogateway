@@ -58,6 +58,11 @@ try:
     import inventario_conectores as _inv
 except Exception:
     _inv = None
+try:
+    from shell_seguro import citar as _q, citar_partes as _q_partes, codigo as _codigo, com_frase_marcador
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import citar as _q, citar_partes as _q_partes, codigo as _codigo, com_frase_marcador
 
 NOME = "PESQUISA_TENTADA.json"
 SCHEMA = "dsr.pesquisa_tentada.v1"
@@ -185,7 +190,7 @@ def _detalhe_generico(detalhe):
 
 
 def _consulta(texto):
-    """{fonte, termos} de "<fonte>: <termos>", ou None."""
+    """{fonte, termos} de «<fonte>: <termos>», ou None."""
     if ":" not in (texto or ""):
         return None
     fonte, termos = (x.strip() for x in texto.split(":", 1))
@@ -236,7 +241,7 @@ def montar(pasta, resultado, achados=None, consultas=(), motivo=None, detalhe=No
     elif resultado == "sem_resultado":
         lidas = [_consulta(c) for c in consultas]
         if not lidas or not all(lidas):
-            raise Recusa('cada --consulta tem a forma "<fonte consultada>: <termos buscados>", com a fonte '
+            raise Recusa('cada --consulta tem a forma «<fonte consultada>: <termos buscados>», com a fonte '
                          "nomeada e ao menos duas palavras de busca; memória do modelo não é fonte")
         reg["consultas"] = lidas
     elif resultado == "impossivel":
@@ -398,13 +403,13 @@ def _nome_da_casa(nome):
 
 def recusa_so_terceiro(porque, reg, pasta=None):
     """A parada do método completo quando a pesquisa registrada não passou pela casa."""
-    pasta_cmd = _q(os.path.abspath(pasta)) if pasta else '"<pasta da peça>"'
+    pasta_cmd = _q(os.path.abspath(pasta)) if pasta else "<pasta da peça>"
     script = _q(os.path.abspath(__file__))
     imp = reg.get("impedimento") if isinstance(reg.get("impedimento"), dict) else {}
     fontes = [c.get("fonte", "") for c in reg.get("consultas") or [] if isinstance(c, dict)]
     fontes += [x for x in [imp.get("ferramenta")] + list(imp.get("procurados") or []) if x]
     vistas = ", ".join(dict.fromkeys(f for f in fontes if f)) or "uma fonte que não é a da casa"
-    return (
+    return com_frase_marcador(
         "PARADA: o advogado escolheu o MÉTODO COMPLETO, e a pesquisa registrada só passou por fonte de "
         f"terceiro ({vistas}).\n"
         f"  A pesquisa é exigida porque {porque}.\n"
@@ -415,13 +420,13 @@ def recusa_so_terceiro(porque, reg, pasta=None):
         "  1. Rode as teses da peça pelo Zetema, pela skill dissero-pesquisa-juridica (descoberta e\n"
         "     confirmação oficial), e use na peça só o confirmado.\n"
         "  2. Registre de novo, com o que a pesquisa der:\n"
-        f"     python {script} registrar --pasta {pasta_cmd} --achados \"<achados.json>\"\n"
-        "     ou, se o Zetema também não achou nada, `--sem-resultado` com uma --consulta por fonte\n"
-        "     (\"Zetema: <termos>\" e a do terceiro).\n"
+        f"     {_codigo(f'python {script} registrar --pasta {pasta_cmd} --achados <achados.json>')}\n"
+        "     ou, se o Zetema também não achou nada, com uma --consulta por fonte:\n"
+        f"     {_codigo(f'python {script} registrar --pasta {pasta_cmd} --sem-resultado --consulta ' + _q_partes('Zetema: <termos>') + ' --consulta <fonte do terceiro: termos>')}\n"
         "  3. Se o Zetema JÁ foi chamado, NÃO o chame de novo (uma tentativa só): o nome genérico da\n"
         "     ferramenta (sem o conector, como `mcp__<código>__pesquisar_precedentes`) não diz de quem ela\n"
-        "     é. Sem resultado, registre `--sem-resultado --consulta \"Zetema: <termos>\"`; com erro, registre\n"
-        "     com o produto nomeado (`--ferramenta \"Zetema <ferramenta>\"`) ou com `--zetema falhou`.\n"
+        f"     é. Sem resultado, registre `--sem-resultado --consulta {_q_partes('Zetema: <termos>')}`; com erro, registre\n"
+        f"     com o produto nomeado (`--ferramenta {_q_partes('Zetema <ferramenta>')}`) ou com `--zetema falhou`.\n"
         "  4. Só se o Zetema NÃO estiver conectado nesta sessão (nenhuma ferramenta dele visível), ou se o\n"
         "     perfil da banca o dispensar, registre de novo com `--zetema ausente` ou `--zetema nao_usar`.\n"
         "  Toda declaração sai impressa na pendência que o advogado lê.\n"
@@ -456,10 +461,6 @@ def pendencia(reg):
         return (f"pesquisa de jurisprudência não realizada: {_MOTIVO_PT[imp['motivo']]}{casa}. "
                 f"Nenhum precedente desta minuta foi conferido; a pesquisa fica por fazer antes do protocolo")
     return None
-
-
-def _q(caminho):
-    return '"' + str(caminho) + '"'
 
 
 def comando_registrar(pasta, arquivo_achados):
@@ -516,19 +517,18 @@ def recusa(porque, problema, causa=None, pasta=None, arquivo=None):
             "  Não entregue a peça por outro caminho.")
     primeira = (f"PARADA: {_PRIMEIRA_LINHA[causa]}" if causa in _PRIMEIRA_LINHA else
                 "PARADA: a minuta com pendências ainda não sai, porque a pesquisa de jurisprudência não foi tentada.")
-    pasta_cmd = _q(os.path.abspath(pasta)) if pasta else '"<pasta da peça>"'
+    pasta_cmd = _q(os.path.abspath(pasta)) if pasta else "<pasta da peça>"
     script = _q(os.path.abspath(__file__))
-    return (
+    return com_frase_marcador(
         primeira + "\n"
         f"  Por quê: {porque}, e {problema}.\n"
         "  O que fazer AGORA, nesta mesma resposta, sem perguntar ao advogado:\n"
         "  1. Abra a skill dissero-pesquisa-juridica e rode a pesquisa das teses da peça pelos conectores\n"
         "     de jurisprudência da sessão. Confirmado o que der, use na peça só o confirmado.\n"
-        "  2. Registre o resultado na pasta da peça, com\n"
-        f"     python {script} registrar --pasta {pasta_cmd}\n"
-        "     seguido de: `--achados \"<achados.json>\"` se achou; `--sem-resultado --consulta\n"
-        "     \"<fonte>: <termos>\"` se buscou e não achou; `--impossivel --motivo <conector_ausente|\n"
-        "     conector_falhou|sigilo> --detalhe \"<o que aconteceu>\"` se não pôde pesquisar.\n"
+        "  2. Registre o resultado na pasta da peça, com um destes comandos:\n"
+        f"     se achou, {_codigo(f'python {script} registrar --pasta {pasta_cmd} --achados <achados.json>')};\n"
+        f"     se buscou e não achou, {_codigo(f'python {script} registrar --pasta {pasta_cmd} --sem-resultado --consulta <fonte consultada: termos buscados>')};\n"
+        f"     se não pôde pesquisar, {_codigo(f'python {script} registrar --pasta {pasta_cmd} --impossivel --motivo <conector_ausente|conector_falhou|sigilo> --detalhe <o que aconteceu>')}.\n"
         "  3. Gere a minuta de novo, com o mesmo comando.\n"
         "  A pesquisa que não pôde ser feita NÃO segura o arquivo: registrada a impossibilidade, ela\n"
         "  entra na lista de pendências (no método completo, a que o advogado responde antes da minuta).\n"

@@ -44,6 +44,11 @@
 
 
 import sys, os, json, time
+try:
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -268,9 +273,9 @@ def decidir(evento, ledger_path=None, autorizacao_path=None):
             f"CONSULTA CADASTRAL PAGA BLOQUEADA (governança §14): `{s}` consome créditos "
             f"comerciais e não há aval do advogado registrado para esta sessão.{alternativa} "
             f"Para a rota paga, peça o \"pode\" EXPRESSO e registre ANTES de chamar: "
-            f"`python scripts/autorizar_cnpja.py --session-id <id> --max-consultas 1 "
-            f"[--max-registros N] --escopo \"...\"` (ele resolve a raiz do caso e carimba "
-            f"'concedido_em'). Ver `references/diligencia-cadastral.md` §3-§4.")
+            f"`python scripts/autorizar_cnpja.py --session-id {_citar(session_id) if session_id else '<id>'} "
+            f"--max-consultas 1 [--max-registros N] --escopo <palavras do advogado>` (ele resolve a raiz do "
+            f"caso e carimba 'concedido_em'). Ver `references/diligencia-cadastral.md` §3-§4. {FRASE_MARCADOR}")
 
     teto = autorizacao.get("max_consultas")
     if not isinstance(teto, int) or isinstance(teto, bool) or teto < 1:

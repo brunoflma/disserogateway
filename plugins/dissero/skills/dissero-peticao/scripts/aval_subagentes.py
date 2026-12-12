@@ -77,6 +77,7 @@ try:
     import caso_raiz
 except Exception:
     caso_raiz = None
+from shell_seguro import FRASE_MARCADOR as _FRASE_MARCADOR
 
 NOME_AVAL = "AUTORIZACAO_SUBAGENTES.json"
 NOME_LEDGER = "PROVENIENCIA.jsonl"
@@ -340,7 +341,7 @@ def _caminho(nome, session_id, raiz, env=""):
 AVISO_CWD = ("o aval foi resolvido pelo `cwd` DESTE processo: sem ponteiro de caso registrado, "
              "o gate pode ler OUTRO arquivo e conceder um teto diferente. O plano não obriga o "
              "gate. Registre o caso com `caso_raiz.py registrar --raiz <pasta> --session-id <id>` "
-             "antes de confiar neste número")
+             "antes de confiar neste número. " + _FRASE_MARCADOR)
 
 
 def _vale_para_a_sessao(d, session_id):

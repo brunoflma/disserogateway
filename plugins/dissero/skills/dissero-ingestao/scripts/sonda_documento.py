@@ -38,6 +38,9 @@ if _PASTA not in sys.path:
 import varredura_documento as _vd_stream
 
 
+from shell_seguro import citar as _citar_bash, citar_powershell as _citar_ps
+
+
 
 
 
@@ -624,6 +627,7 @@ def _decidir(args):
 
 
 _CHAMADA = "& " if os.name == "nt" else ""
+_citar = _citar_ps if os.name == "nt" else _citar_bash
 
 
 def _comando_pdftoppm(arq, paginas):
@@ -634,7 +638,7 @@ def _comando_pdftoppm(arq, paginas):
     fim = paginas if isinstance(paginas, int) and 0 < paginas < 5 else 5
     prefixo = os.path.join(tempfile.gettempdir(),
                            os.path.splitext(os.path.basename(arq))[0] + "_pag")
-    return _CHAMADA + '"%s" -png -r 150 -f 1 -l %d "%s" "%s"' % (binario, fim, arq, prefixo)
+    return _CHAMADA + "%s -png -r 150 -f 1 -l %d %s %s" % (_citar(binario), fim, _citar(arq), _citar(prefixo))
 
 
 def main():
@@ -662,7 +666,7 @@ def main():
     _py = sys.executable or "python3"
     cmds = {
         "read_nativo": "leitura nativa do Claude (ferramenta Read) — sem script nem chave",
-        "local": _CHAMADA + '"%s" "%s" "%s"' % (_py, os.path.join(_dir, "parse_local.py"), arq),
+        "local": _CHAMADA + " ".join(_citar(x) for x in (_py, os.path.join(_dir, "parse_local.py"), arq)),
         "nuvem": ROTA_ELUXI,
         "escalar": "escalar ao advogado (governanca) — nunca improvisar teor",
     }

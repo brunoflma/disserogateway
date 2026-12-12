@@ -177,6 +177,8 @@ for _fluxo in (sys.stdout, sys.stderr):
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
 import calcular_prazo
+
+from shell_seguro import citar as _citar
 import controle_djen
 import numero_cnj
 
@@ -1231,7 +1233,7 @@ def comando_para_o_motor(disponibilizacao, sugestao, feriados=()):
     if not disponibilizacao or not sugestao.get("dias") or not sugestao.get("contagem"):
         return None
     motor = os.path.join(AQUI, "calcular_prazo.py").replace("\\", "/")
-    partes = ['python "%s"' % motor, "--disponibilizacao", disponibilizacao,
+    partes = ["python " + _citar(motor), "--disponibilizacao", disponibilizacao,
               "--dias", str(sugestao["dias"]), "--contagem", sugestao["contagem"]]
     for dia in sorted({str(f) for f in feriados}):
         partes += ["--feriado", dia]

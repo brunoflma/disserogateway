@@ -31,6 +31,7 @@ import unicodedata
 import datetime as _dt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from shell_seguro import citar as _citar, FRASE_MARCADOR
 import detectar_injecao
 import numero_cnj
 
@@ -2631,7 +2632,8 @@ def md_revisao(texto, resultado, caminho_excecoes):
                   ((resultado.get("auditoria_residual") or {}).get("possiveis_por_tipo") or {}).items()))
                   or "nenhuma"), "",
               "Falso positivo? Libere o termo e ele deixa de ser mascarado nas execuções seguintes:", "",
-              f"    python3 pseudonimizar_local.py --liberar \"<termo>\" [--tipo PESSOA|LOCAL] --excecoes \"{caminho_excecoes}\"", ""]
+              f"    python3 pseudonimizar_local.py --liberar <termo> [--tipo PESSOA|LOCAL] --excecoes {_citar(caminho_excecoes)}", "",
+              FRASE_MARCADOR, ""]
     por_tipo = {}
     for m in resultado["mapping"]:
         por_tipo.setdefault(m["tipo"], []).append(m)

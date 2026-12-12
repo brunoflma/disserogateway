@@ -168,7 +168,17 @@
           "properties": {
             "provider": {
               "type": "string",
-              "minLength": 2
+              "minLength": 2,
+              "title": "Origem primeira: o conector que achou o julgado primeiro, um id da lista fechada de origem_conector.py (zetema, jusratio, nous, ..., advogado, embarcada ou outro:<nome>). Valor livre gravado antes da lista é aceito com aviso de migração"
+            },
+            "outros": {
+              "type": "array",
+              "title": "Os demais conectores que também trouxeram o julgado, sem repetição, cada um id da lista fechada",
+              "maxItems": 23,
+              "items": {
+                "type": "string",
+                "minLength": 2
+              }
             },
             "url": {
               "$ref": "#/definitions/nullable_string"

@@ -39,6 +39,7 @@ from datetime import date
 
 from achado_contract import (FONTES_PADRAO, cadastro_incompleto_para_confirmar, carregar_json,
                              texto, validar_documento, violacoes_por_achado)
+from shell_seguro import citar as _citar, codigo as _codigo, FRASE_MARCADOR
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -84,7 +85,7 @@ def _gravar_atomico(dados, caminho):
         raise
 
 
-def completar(dados, ident, valores, por, fonte, em, fontes_path=FONTES_PADRAO):
+def completar(dados, ident, valores, por, fonte, em, fontes_path=FONTES_PADRAO, arquivo=None):
     """(resultado, codigo de saída). `valores` = {campo: valor}. Não toca em `dados` se recusar."""
     def recusa(codigo, erro, rc=1, **extra):
         return {"ok": False, "gravado": False, "codigo": codigo, "erro": erro, **extra}, rc
@@ -163,15 +164,18 @@ def completar(dados, ident, valores, por, fonte, em, fontes_path=FONTES_PADRAO):
     dados.clear()
     dados.update(novo)
     ref = texto(achado.get("reference")) or ident
+
+    _arq = _citar(arquivo) if texto(arquivo) else "<achados.json>"
     feito = ", ".join(f"{NOME[c]} ({_ler(alvo, c)})" for c in mudou)
     return {"ok": True, "gravado": True, "id": ident, "campos": mudou, "registros": registros,
             "resumo": f"{ref}: cadastro completado com {feito}, por {texto(por)}, fonte "
                       f"{texto(fonte)}",
             "proximo_passo": (
                 "Se este julgado ficou pendente no registro do recibo por cadastro incompleto, "
-                "registre de novo o MESMO recibo com `registrar_confirmacao_manual.py <achados.json> "
-                "--recibo <envelope.json> -o <achados.json>`: o que foi completado fica fora do "
-                "conteúdo conferido na tela, e a conferência continua valendo.")}, 0
+                "registre de novo o MESMO recibo com "
+                + _codigo("registrar_confirmacao_manual.py " + _arq + " --recibo <envelope.json> -o " + _arq)
+                + ": o que foi completado fica fora do conteúdo conferido na tela, e a conferência "
+                "continua valendo. " + FRASE_MARCADOR)}, 0
 
 
 def main(argv=None):
@@ -208,7 +212,8 @@ def main(argv=None):
                           "erro": str(erro)}, ensure_ascii=False))
         return 2
     em = args.data or date.today().isoformat()
-    resultado, rc = completar(dados, args.id, valores, args.por, args.fonte, em, args.fontes)
+    resultado, rc = completar(dados, args.id, valores, args.por, args.fonte, em, args.fontes,
+                              arquivo=args.saida or args.arquivo)
     if resultado.get("gravado"):
         saida = args.saida or args.arquivo
         _gravar_atomico(dados, saida)

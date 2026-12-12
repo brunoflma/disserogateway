@@ -66,6 +66,7 @@ except Exception:
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import visual_law_core as core
+from shell_seguro import citar as _citar, codigo as _codigo
 import carimbo_timbrado
 try:
     import jusmanizer
@@ -371,8 +372,12 @@ def _pendencia_da_situacao(dados, precedentes, out_docx):
 
 
 
+
+    _pasta_peca = os.path.dirname(os.path.abspath(out_docx))
+    _cmd_itens = (f"situacao_julgados.py itens {_citar(os.path.abspath(precedentes))} "
+                  f"--pasta {_citar(_pasta_peca)}")
     detalhe = ("consulte `situacao_dos_julgados` do conector dissero com os itens e o nonce de uso único que "
-               "`situacao_julgados.py itens <achados.json> --pasta <pasta da peça>` imprime, e grave o envelope, sem "
+               f"{_codigo(_cmd_itens)} imprime, e grave o envelope, sem "
                "mexer, como SITUACAO_JULGADOS.json na pasta da peça; a entrega o exige")
     if situacao_julgados is None:
         try:

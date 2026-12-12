@@ -59,6 +59,7 @@
 import sys, os, json, argparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from shell_seguro import citar as _citar, FRASE_MARCADOR
 try:
     import escolha_anonimizacao as _anon
 except Exception:
@@ -212,9 +213,10 @@ def registrar_leitura(session_id, raiz, blocos_n, documento, arquivo="", agora=N
     alvo, origem = _aval._caminho(_aval.NOME_AVAL, session_id, None, env=_aval.ENV_AVAL)
     if origem == "cwd":
         return False, ("a raiz do caso não está registrada: o gate procuraria o aval em outra pasta. "
-                       "Rode `caso_raiz.py registrar --raiz <pasta do caso> --session-id <id>` e planeje de novo")
+                       "Rode `caso_raiz.py registrar --raiz <pasta do caso> --session-id " + _citar(session_id)
+                       + "` e planeje de novo. " + FRASE_MARCADOR)
     if _s(raiz) and os.path.normcase(os.path.abspath(os.path.dirname(alvo))) != os.path.normcase(os.path.abspath(raiz)):
-        return False, (f"--raiz {raiz} não é a raiz do caso que o gate enxerga ({os.path.dirname(alvo)}): "
+        return False, (f"--raiz {_citar(raiz)} não é a raiz do caso que o gate enxerga ({os.path.dirname(alvo)}): "
                        "registre a raiz com `caso_raiz.py registrar` em vez de passá-la por argumento")
     agora = agora or _dt.datetime.now().isoformat(timespec="seconds")
     d = None
@@ -655,9 +657,10 @@ def main(argv=None):
             "acao": "escalar",
             "erro": f"{agentes} agente(s) previsto(s) excede(m) o teto autorizado de {teto} (§13)",
             "comando_aval": (f'python scripts/autorizar_subagentes.py --session-id '
-                             f'{args.session_id or "<id da sessão>"} --max-simultaneos 2 '
-                             f'--ondas {(agentes + 1) // 2} '
-                             f'--escopo "mapa-síntese — {len(blocos)} blocos de análise"'),
+                             f'{_citar(args.session_id) if args.session_id else "<id da sessão>"} '
+                             f'--max-simultaneos 2 --ondas {(agentes + 1) // 2} '
+                             f'--escopo {_citar(f"mapa-síntese — {len(blocos)} blocos de análise")}'
+                             + ("" if args.session_id else " " + FRASE_MARCADOR)),
             "nota": "peça o aval expresso ANTES de disparar (§13: aprovação antes do efeito); "
                     "sem ele o hooks/gate_subagentes.py barra os disparos excedentes",
         })

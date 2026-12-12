@@ -83,6 +83,18 @@ except ImportError:
     _cw = _ilu.module_from_spec(_s_cw)
     _s_cw.loader.exec_module(_cw)
 
+
+
+try:
+    from shell_seguro import FRASE_MARCADOR as _FRASE_MARCADOR
+except ImportError:
+    import importlib.util as _ilu
+    _p_ss = os.path.join(os.path.dirname(os.path.abspath(__file__)), "shell_seguro.py")
+    _s_ss = _ilu.spec_from_file_location("shell_seguro", _p_ss)
+    _ss = _ilu.module_from_spec(_s_ss)
+    _s_ss.loader.exec_module(_ss)
+    _FRASE_MARCADOR = _ss.FRASE_MARCADOR
+
 try:
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -787,7 +799,7 @@ def conferir_timbrado(z, nomes, dir_pacote=None):
             "pacote do servidor ou do timbrado padrão do plugin. Gere a peça de novo com "
             "`build_docx.py --identidade`; se a recusa continuar, chame "
             "perfil_do_advogado(parte=\"identidade\") e grave com "
-            "`perfil_advogado.py --gravar-identidade <zip>`",
+            "`perfil_advogado.py --gravar-identidade <zip>`. " + _FRASE_MARCADOR,
             m.group(1) + ": " + " | ".join(t for t, _f in runs[:4])))
     return achados
 

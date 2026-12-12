@@ -157,6 +157,16 @@ CONECTORES = {
                 "não repetir; a busca é assíncrona (job_id em obter_resultado_pesquisa, sem refazer a pesquisa); "
                 "pedido de autos consome créditos e só com o sim do advogado à prévia",
     },
+    "nous": {
+
+
+
+        "rotulo": "NOUS Pesquisa — pesquisa jurisprudencial (terceiro)",
+        "casa": False,
+        "assinaturas": ("contar_julgados", "guardar_meu_tribunal", "conferir_citacao", "ler_inteiro_teor",
+                        "consultar_precedentes", "consultar_normas"),
+        "capacidades": ("descoberta_jurisprudencia",),
+    },
     "iajus": {
         "rotulo": "IAJUS — pesquisa jurídica Lex (terceiro)",
         "casa": False,

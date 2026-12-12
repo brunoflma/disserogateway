@@ -28,16 +28,12 @@ except Exception:
 
 # Trava: espera e idade de processo morto (s).
 ESPERA, VELHA = 5, 30
-_SHELL = []
 
 
 def _q(c):
-    if not any(x in c for x in '$`"'):
-        return f'"{c}"'
-    if "'" not in c:
-        return f"'{c}'"
-    _SHELL.append(c)
-    return '"<caminho: monte à mão>"'
+    """O caminho citado para o bash: `citar` do módulo-base, espelho de `shell_seguro.citar` (este
+    script é servido e não importa nada fora dele e do base)."""
+    return citar(c)
 
 
 def _cmd_painel(state):
@@ -54,19 +50,19 @@ def _cmd_sessao(state, subcomando, resto):
 
 def _proximo_passo_painel(state):
     return ("Antes de convocar a turma, mostre o painel da distribuição ao advogado: rode "
-            f"`{_cmd_painel(state)}`, mostre-o pela via da superfície (regimento §3 item 4: o CONTEÚDO "
+            f"{codigo(_cmd_painel(state))}, mostre-o pela via da superfície (regimento §3 item 4: o CONTEÚDO "
             f"do fragmento no widget, ou o {_painel(state)} enviado como arquivo) e registre com "
-            f"`{_cmd_sessao(state, 'exibir', '--fase distribuicao --superficie widget|artifact|arquivo')}`. "
+            f"{codigo(_cmd_sessao(state, 'exibir', '--fase distribuicao --superficie widget|artifact|arquivo'))}. "
             "Sem isso, nenhum assento se registra.")
 
 
 def _defasado(state, st, f0, extra, votou=False):
     f = st.get("fase")
-    passo = (f"Rode `{_cmd_painel(state)}` e mostre ao advogado pela via da superfície "
+    passo = (f"Rode {codigo(_cmd_painel(state))} e mostre ao advogado pela via da superfície "
              "(regimento §3 item 7).")
     if votou and f == "debate":
         passo += (" O debate não tinha painel emitido, e a fase não virou: rode o PLENÁRIO (não o "
-                  f"placar), mostre-o e declare `{_cmd_sessao(state, 'fase', '--fase votacao')}`.")
+                  f"placar), mostre-o e declare {codigo(_cmd_sessao(state, 'fase', '--fase votacao'))}.")
     extra.update(fase=f, virada=f != f0, painel="defasado", proximo_passo=passo)
     return extra
 
@@ -75,9 +71,6 @@ def _saida(resultado, motivos, exit_code, extra=None):
     payload = {"ok": exit_code == 0, "resultado": resultado, "motivos": list(motivos)}
     if extra:
         payload.update(extra)
-    if _SHELL:
-        payload["aviso_caminho"] = (f"o caminho «{_SHELL[0]}» tem caracteres que o shell "
-                                    "interpreta: monte o comando à mão")
     print(json.dumps(payload, ensure_ascii=False))
     return exit_code
 
@@ -192,12 +185,12 @@ def _resolver_state(path, session_id=None):
         elif origem == "atual":
             motivo += ("A última pasta registrada pode ser de outra sessão ou de outro caso, e "
                        "não é usada. ")
-        motivo += (f"Passe o caminho completo em --state (\"<pasta do caso>/{path}\"). Ou "
-                   f"repita o comando com --session-id <id da sessão>, depois de registrar a "
-                   f"pasta com `caso_raiz.py registrar --raiz \"<pasta do caso>\" --session-id "
+        motivo += (f"Passe o caminho completo em --state ({codigo('--state <pasta do caso>' + citar('/' + path))}). "
+                   f"Ou repita o comando com --session-id <id da sessão>, depois de registrar a "
+                   f"pasta com `caso_raiz.py registrar --raiz <pasta do caso> --session-id "
                    f"<id da sessão>`. Sem pasta do caso conectada, use uma pasta de trabalho pelo "
                    f"caminho completo e declare a entrega por download, com o "
-                   f"CONSELHO_STATUS.json e o PAINEL_CONSELHO.html junto do .docx.")
+                   f"CONSELHO_STATUS.json e o PAINEL_CONSELHO.html junto do .docx. {FRASE_MARCADOR}")
         raise Contrato([motivo], "caso_nao_resolvido")
     no_raiz = os.path.join(raiz, path)
     try:
@@ -283,7 +276,7 @@ def _recusa_se_proclamada(st, state, quem, reab=0):
         raise Contrato([f"a turma já proclamou ({f}), e {quem} não entra. Nada a refazer: emita e "
                         f"mostre a decisão" + (". A decisão está tomada: voto, fase e ampliação "
                         "tardios não entram." if f == "aprovado" else "; a ressubmissão é o ciclo seguinte, "
-                        f"`{_cmd_sessao(state, 'novo-ciclo', '').rstrip()}`.")], "turma_ja_proclamou")
+                        f"{codigo(_cmd_sessao(state, 'novo-ciclo', '').rstrip())}.")], "turma_ja_proclamou")
 
 
 def cmd_novo_ciclo(args):
@@ -320,7 +313,7 @@ def cmd_novo_ciclo(args):
     # completo que devolveu), e antes de gravar: recusado, nada muda no arquivo.
     if _is_int(teto) and devolucoes >= teto and mapa is None:
         raise Contrato([_msg_teto(st, devolucoes, teto, _cmd_sessao(
-            args.state, "novo-ciclo", '--mapa-revisto "<o que mudou no mapa>"'))], "teto_de_devolucoes")
+            args.state, "novo-ciclo", '--mapa-revisto <o que mudou no mapa>'))], "teto_de_devolucoes")
     if mapa is not None:
         revisoes.append({"ciclo": novo, "o_que_mudou": mapa.strip(), "em": args.ts,
                          "devolucoes_antes": devolucoes})
@@ -345,13 +338,13 @@ def cmd_novo_ciclo(args):
 def _recusa_se_dispensado(st, state, quem):
     if st.get("conselho_dispensado") is not True:
         return
-    resto = (f'--peca "{st.get("peca")}" --risco {st.get("risco")} --autor-id '
-             f'"{st.get("autor_id")}"'
-             + (f' --session-id "{st["session_id"]}"' if _full_str(st.get("session_id")) else ""))
+    resto = (f'--peca {_q(st.get("peca"))} --risco {st.get("risco")} --autor-id '
+             f'{_q(st.get("autor_id"))}'
+             + (f' --session-id {_q(st["session_id"])}' if _full_str(st.get("session_id")) else ""))
     raise Contrato([
         f"o conselho foi dispensado nesta sessão, e {quem} não se registra depois da dispensa. "
         f"Para a turma deliberar, abra a sessão de novo sem a dispensa: remova "
-        f"{_q(os.path.abspath(state))} e rode `{_cmd_sessao(state, 'abrir', resto)}`."])
+        f"{_q(os.path.abspath(state))} e rode {codigo(_cmd_sessao(state, 'abrir', resto))}."])
 
 
 def cmd_dispensar(args):
@@ -417,7 +410,7 @@ def cmd_abrir(args):
             raise Contrato([
                 f"já existe sessão em {args.state} (ciclo {antigo.get('ciclo')}, "
                 f"fase '{antigo.get('fase')}') — `abrir` a APAGARIA. Para o ciclo seguinte use "
-                f"`{_cmd_sessao(args.state, 'novo-ciclo', '--ciclo ' + str((antigo.get('ciclo') or 1) + 1))}`, que "
+                f"{codigo(_cmd_sessao(args.state, 'novo-ciclo', '--ciclo ' + str((antigo.get('ciclo') or 1) + 1)))}, que "
                 f"arquiva o anterior em 'ciclos'. Para recomeçar do zero, remova o arquivo à mão."])
     st = _estado_inicial(args.peca, args.risco, ciclo, args.autor_id, {"modo": args.modo})
     st.update(luz)
@@ -582,7 +575,7 @@ def _exige_painel_emitido(st, quem, state):
     falta = _falta(st, atual)
     if falta:
         raise Contrato([f"painel da fase '{atual}' {falta}, e {quem} sai dela. Rode "
-                        f"`{_cmd_painel(state)}`, mostre ao advogado e repita."],
+                        f"{codigo(_cmd_painel(state))}, mostre ao advogado e repita."],
                        "painel_defasado" if falta[0] == "d" else "painel_nao_emitido")
 
 
@@ -590,7 +583,7 @@ def _painel_light(st, passo, quem, state):
     """Light em risco alto: a fase que passa não se emite depois (o gate a exige)."""
     if st.get("risco") == "alto" and passo not in _fases(st, "emissoes"):
         raise Contrato([f"painel da Revisão Light não emitido em '{passo}', e {quem} sai dela; depois não se "
-                        f"emite mais. Rode `{_cmd_painel(state)}`, mostre ao advogado e repita."],
+                        f"emite mais. Rode {codigo(_cmd_painel(state))}, mostre ao advogado e repita."],
                        "painel_light_nao_emitido")
 
 
@@ -719,9 +712,9 @@ def cmd_proclamar(args):
     if falta:
         raise Contrato([f"a turma não votou inteira: falta o voto de {', '.join(falta)}. Espere o "
                         f"retorno desses assentos e registre e mostre cada voto quando chegar; só "
-                        f"então proclame. Se um não voltar, redespache-o e diga isso ao advogado: `"
-                        + _cmd_sessao(args.state, "cadeira", "--id <assento> --agente-id <novo id> "
-                                      "--status analisando") + "`."], "turma_incompleta")
+                        f"então proclame. Se um não voltar, redespache-o e diga isso ao advogado: "
+                        + codigo(_cmd_sessao(args.state, "cadeira", "--id <assento> --agente-id <novo id> "
+                                             "--status analisando")) + "."], "turma_incompleta")
     art = _d(st, "art942")
     ext = [e for e in art.get("votos_extra") or [] if _votou(e)]
     vs = [cad[k]["voto"] for k in CADEIRAS] + [r["voto"]]
@@ -730,7 +723,7 @@ def cmd_proclamar(args):
             livre = "vogal6" if "vogal5" in (art.get("novos") or []) else "vogal5"
             raise Contrato([f"votação não unânime ou reaberta: o art. 942 pede a ampliação, com dois votos, antes "
                             f"da proclamação ({len(ext)} registrado(s)). Convoque cada assento "
-                            f"(`{_cmd_sessao(args.state, 'art942', f'--assento {livre} --agente-id <id> --status analisando')}`), "
+                            f"({codigo(_cmd_sessao(args.state, 'art942', f'--assento {livre} --agente-id <id> --status analisando'))}), "
                             f"registre e mostre cada voto quando chegar e proclame."], "ampliacao_pendente")
         vs += [e["voto"] for e in ext[:2]]
     apro, dev = vs.count("aprovar"), vs.count("devolver")
@@ -738,11 +731,11 @@ def cmd_proclamar(args):
     if args.resultado != certo:
         raise Contrato([f"os votos contados dão {apro}×{dev}: a turma proclama {certo}, não "
                         f"{args.resultado}. Proclame com "
-                        f"`{_cmd_sessao(args.state, 'proclamar', '--resultado ' + certo)}`."],
+                        f"{codigo(_cmd_sessao(args.state, 'proclamar', '--resultado ' + certo))}."],
                        "resultado_contra_placar")
     if st.get("fase") != "apreciacao":
         raise Contrato([f"proclama-se da fase 'apreciacao' (está em '{st.get('fase')}'): declare-a com "
-                        f"`{_cmd_sessao(args.state, 'fase', '--fase apreciacao')}`, emita e mostre o painel e proclame."])
+                        f"{codigo(_cmd_sessao(args.state, 'fase', '--fase apreciacao'))}, emita e mostre o painel e proclame."])
     _exige_painel_emitido(st, "a proclamação", args.state)
     r.update(status="decidiu", placar=f"{apro}×{dev}", vencido=r["voto"] != VOTOS[dev >= apro])
     _toca(st, args.ts)
@@ -781,7 +774,7 @@ def cmd_exibir(args):
                         f"ou o resultado ('aprovado'/'devolvido', que cobrem o passo 'fim')"])
     if passo not in _d(st, "historico"):
         raise Contrato([f"fase '{passo}' NÃO ABERTA nesta sessão — declare-a com "
-                        f"`{_cmd_sessao(args.state, 'fase', '--fase ' + args.fase.strip())}` "
+                        f"{codigo(_cmd_sessao(args.state, 'fase', '--fase ' + args.fase.strip()))} "
                         f"antes de exibir; "
                         f"exibição de fase que a turma não virou seria registro de uma tela que "
                         f"não existiu"])
@@ -790,12 +783,12 @@ def cmd_exibir(args):
         raise Contrato(["'painel' no CONSELHO_STATUS.json deve ser objeto"])
     falta = _falta(st, passo)
     if falta == "não EMITIDO":
-        raise Contrato([f"fase '{passo}' sem painel EMITIDO — rode `{_cmd_painel(args.state)}` "
+        raise Contrato([f"fase '{passo}' sem painel EMITIDO — rode {codigo(_cmd_painel(args.state))} "
                         f"antes de mostrar. Não se declara exibição de painel que não foi "
                         f"produzido"], "painel_nao_emitido")
     if falta and passo in (_stepkey(st.get("fase")), "fim"):
         raise Contrato([f"o painel da fase '{passo}' está {falta}, e o advogado veria outro "
-                        f"estado. Rode `{_cmd_painel(args.state)}`, mostre-o e declare de novo."],
+                        f"estado. Rode {codigo(_cmd_painel(args.state))}, mostre-o e declare de novo."],
                        "painel_defasado")
     primeira = passo not in _fases(st, "exibicoes")
     exibicoes = bloco.get("exibicoes")
@@ -921,7 +914,6 @@ def main():
     opc("exibir", "detalhe")
 
     args = ap.parse_args()
-    _SHELL.clear()
     if args.cmd == "conferir":
         return cmd_conferir(args)
     if _base is None:
@@ -945,4 +937,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-# selo dsr: sha256=3969f4fe21dd39d9ad6642c2b8d54e278425025677c3cf984340e14d3c2273c6
+# selo dsr: sha256=f01175238e54b3e53c8a6c9e4da00aa902a4e6379ba56fc6b738a799bba0704a

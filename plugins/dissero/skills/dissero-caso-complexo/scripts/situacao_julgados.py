@@ -68,6 +68,7 @@ if AQUI not in sys.path:
 
 import recibo_conferencia as rc
 import ed25519_verificar
+from shell_seguro import citar as _citar, codigo as _codigo, FRASE_MARCADOR
 
 try:
     import caso_raiz as _caso_raiz
@@ -400,18 +401,19 @@ def _lista(julgados, com_data=False):
     return "; ".join(partes) + ("…" if len(julgados) > 6 else "")
 
 
-def _para_o_assistente_consulta(itens, pasta, codigos):
+def _para_o_assistente_consulta(itens, pasta, codigos, achados=None):
     nonce = nonce_pendente(pasta) or ""
+    arq = _citar(os.path.abspath(achados)) if achados else "<achados.json>"
     lista = (json.dumps({"itens": itens, "nonce": nonce}) if len(itens) <= 10 else
-             f"os itens e o nonce que `situacao_julgados.py itens <achados.json> --pasta \"{pasta}\"` "
-             f"imprime")
+             f"os itens e o nonce que {_codigo(f'situacao_julgados.py itens {arq} --pasta {_citar(pasta)}')} "
+             f"imprime" + ("" if achados else f" ({FRASE_MARCADOR})"))
     return (f"Para o assistente (não repita ao advogado; códigos: {', '.join(codigos)}): chame "
             f"`{FERRAMENTA}` do conector dissero com {lista} e grave o envelope devolvido, sem "
             f"mexer, como {ARQUIVO} em {pasta}; depois repita a entrega. O nonce é de uso único e "
             f"desta pasta: não reaproveite consulta antiga, de outra pasta nem de outra banca.")
 
 
-def motivos(dados, envelope, pasta, agora=None):
+def motivos(dados, envelope, pasta, agora=None, achados=None):
     'As mensagens de bloqueio da entrega (lista vazia = a situação sustenta a entrega). Cada uma'
 
 
@@ -479,7 +481,7 @@ def motivos(dados, envelope, pasta, agora=None):
             f"Quem resolve: o assistente, sozinho, com o conector do Dissero "
             f"conectado (se não estiver, o advogado o conecta). Como: consultar a situação dos "
             f"julgados e repetir a entrega; não há nada a mudar na peça. "
-            + _para_o_assistente_consulta(r["itens"], pasta, [g.codigo])
+            + _para_o_assistente_consulta(r["itens"], pasta, [g.codigo], achados)
             + (f" Detalhe: {g.mensagem}." if g.codigo not in ("SITUACAO_AUSENTE",) else ""))
     return msgs
 
@@ -537,12 +539,12 @@ def motivos_da_entrega(achados_path, pastas, agora=None):
         env = ler_envelope(p)
         if env is None:
             continue
-        m = motivos(dados, env, p, agora)
+        m = motivos(dados, env, p, agora, achados_path)
         if not m:
             return []
         if primeira is None:
             primeira = m
-    return primeira if primeira is not None else motivos(dados, None, pastas[0], agora)
+    return primeira if primeira is not None else motivos(dados, None, pastas[0], agora, achados_path)
 
 
 def main(argv=None):
@@ -582,7 +584,7 @@ def main(argv=None):
     else:
         pasta = os.path.dirname(os.path.abspath(a.achados))
         env = ler_envelope(pasta)
-    m = motivos(dados, env, pasta)
+    m = motivos(dados, env, pasta, achados=a.achados)
     print(json.dumps({"ok": not m, "motivos": m}, ensure_ascii=False))
     return 0 if not m else 1
 

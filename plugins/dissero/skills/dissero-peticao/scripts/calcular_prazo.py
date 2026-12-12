@@ -94,7 +94,11 @@ COBERTURA = (
     "  Cobre: feriados nacionais (1/1, 21/4, 1/5, 7/9, 12/10, 2/11, 15/11, 20/11 e\n"
     "         25/12); suspensão de 20/12 a 20/01 na contagem em dias úteis (CPC 220;\n"
     "         CLT 775-A).\n"
-    "  NÃO cobre: feriado ESTADUAL, inclusive o 9/7 de SP; CARNAVAL (segunda e terça);\n"
+    "  NÃO cobre: a suspensão de TRIBUNAL SUPERIOR além de 20/01 (o STJ suspende até\n"
+    "         31/01, pela Portaria STJ/GP 1.038/2026 no recesso de 2026/2027): informe-a\n"
+    "         com --suspensao-tribunal-ate AAAA-01-DD; sem ela, o vencimento sai mais cedo\n"
+    "         que o real nesse tribunal.\n"
+    "         Também NÃO cobre: feriado ESTADUAL, inclusive o 9/7 de SP; CARNAVAL (segunda e terça);\n"
     "         SEXTA-FEIRA SANTA; CORPUS CHRISTI; FERIADO MUNICIPAL, inclusive\n"
     "         o 25/1 da Capital (Lei mun. 14.485/2007, art. 10: vale 'no Município da\n"
     "         Capital'; em processo da Capital, informe com --feriado AAAA-01-25); ponto\n"
@@ -303,7 +307,23 @@ class Calendario:
             if self.util(d): n-=1
         return d
 
-def em_recesso(d): return (d.month==12 and d.day>=20) or (d.month==1 and d.day<=20)
+
+
+
+
+
+
+
+_SUSPENSAO_TRIBUNAL = frozenset()
+
+
+def em_recesso(d):
+    return (d.month==12 and d.day>=20) or (d.month==1 and d.day<=20) or d in _SUSPENSAO_TRIBUNAL
+
+
+def janela_superior(d):
+    """21 a 31/01: dias que a lei conta como úteis e que tribunal superior pode suspender."""
+    return d.month == 1 and 21 <= d.day <= 31
 
 
 def somar_meses(dia, meses):
@@ -483,6 +503,7 @@ def dias_uteis_restantes(hoje, vencimento, cal):
 _SEMANA = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"]
 MOTIVO_SUSPENSAO_CIVEL = "suspensão dos prazos de 20/12 a 20/01 (CPC, art. 220; CLT, art. 775-A)"
 MOTIVO_SUSPENSAO_PENAL = "suspensão dos prazos de 20/12 a 20/01 (CPP, art. 798-A)"
+MOTIVO_SUSPENSAO_TRIBUNAL = "suspensão dos prazos do tribunal, conforme o ato informado pelo advogado"
 
 
 def _motivos_do_dia(d, cal, origem_extras, motivos_informados, suspensao):
@@ -509,7 +530,7 @@ def _motivos_do_dia(d, cal, origem_extras, motivos_informados, suspensao):
                                "facultativo, suspensão de expediente ou indisponibilidade do "
                                "sistema, conforme o ato lido)")
     if suspensao and em_recesso(d):
-        motivos.append(suspensao)
+        motivos.append(MOTIVO_SUSPENSAO_TRIBUNAL if d in _SUSPENSAO_TRIBUNAL else suspensao)
     return motivos
 
 
@@ -750,6 +771,11 @@ def main():
                     help="no processo penal, suspende a contagem corrida de 20/12 a 20/01 (CPP, "
                          "art. 798-A), depois de o advogado confirmar que não há exceção (réu "
                          "preso, Lei Maria da Penha, medida urgente)")
+    ap.add_argument("--suspensao-tribunal-ate",metavar="AAAA-01-DD",
+                    help="o tribunal suspende os prazos além de 20/01, até esta data (21 a 31 de "
+                         "janeiro), pelo ato dele: no STJ, 2027-01-31 (Portaria STJ/GP 1.038/2026). "
+                         "Os dias não contam, como os do CPC, art. 220; a publicação no DJEN segue "
+                         "nos dias úteis. Vale para --dias com --contagem uteis")
     ap.add_argument("--decadencial",action="store_true")
     ap.add_argument("--prescricional",action="store_true",
                     help="prazo prescricional (material), em --meses ou --anos, sem margem D-2")
@@ -786,7 +812,27 @@ def main():
                          "partir do proprio numero (Res. CNJ 65/2008). NAO substitui --escopo "
                          "informado a mao, que sempre vence. Nao altera a contagem.")
     a=ap.parse_args()
+    global _SUSPENSAO_TRIBUNAL
+    _SUSPENSAO_TRIBUNAL = frozenset()
     if a.uf is not None: sys.exit(f"ERRO: {MSG_SEM_UF}")
+    if a.suspensao_tribunal_ate is not None:
+        try:
+            fim_trib=date.fromisoformat(a.suspensao_tribunal_ate)
+        except ValueError:
+            fim_trib=None
+        if fim_trib is None or not janela_superior(fim_trib):
+            sys.exit(f"ERRO (suspensao_tribunal_fora_da_janela): --suspensao-tribunal-ate espera uma "
+                     f"data de 21 a 31 de janeiro, AAAA-01-DD (recebido: '{a.suspensao_tribunal_ate}'). "
+                     f"A suspensão de 20/12 a 20/01 do CPC, art. 220, já está no cálculo.")
+        if a.dias is None or a.contagem!="uteis":
+            sys.exit("ERRO (suspensao_tribunal_contagem): --suspensao-tribunal-ate vale para prazo em "
+                     "--dias com --contagem uteis, a contagem que a suspensão do CPC, art. 220, alcança.")
+        if a.sem_suspensao or a.decadencial:
+            sys.exit("ERRO (suspensao_tribunal_conflito): --suspensao-tribunal-ate prolonga a suspensão "
+                     "de 20/12 a 20/01; não combina com --sem-suspensao nem com --decadencial, que "
+                     "contam sem ela.")
+        _SUSPENSAO_TRIBUNAL = frozenset(date(fim_trib.year,1,21)+timedelta(i)
+                                        for i in range(fim_trib.day-20))
     dados=[k for k in TERMOS if getattr(a,k)]
     grupos={("envio_domicilio" if k=="consulta_domicilio" else k) for k in dados}
     if not grupos:
@@ -928,7 +974,7 @@ def main():
 
     susp_uteis = (a.contagem=="uteis") and not a.sem_suspensao and not a.decadencial
     susp_corr  = (a.contagem=="corridos") and a.suspende_recesso and not a.decadencial
-    avisos=[]
+    avisos=[]; a_conferir=False
 
 
 
@@ -954,7 +1000,24 @@ def main():
             v2=cal.prox_util(venc); cadeia.append(f"Vencimento em dia sem expediente ({venc:%d/%m/%Y}) → prorrogado: {v2:%d/%m/%Y} (CC art. 132, § 1º; na rescisória, CPC art. 975, § 1º)"); venc=v2
     elif a.contagem=="uteis":
         venc, pulou_recesso = contar_uteis(ini, dias, cal, susp_uteis)
-        cadeia.append(f"Contagem: {dias} dias ÚTEIS"+(" (suspensão 20/12–20/01 aplicada — CPC 220/CLT 775-A)" if pulou_recesso else ""))
+        if pulou_recesso and _SUSPENSAO_TRIBUNAL:
+            fim_t=max(_SUSPENSAO_TRIBUNAL)
+            cadeia.append(f"Contagem: {dias} dias ÚTEIS (suspensão 20/12–20/01 aplicada — CPC 220/CLT 775-A — "
+                          f"e, informada pelo advogado, a do tribunal até {fim_t:%d/%m/%Y})")
+        else:
+            cadeia.append(f"Contagem: {dias} dias ÚTEIS"+(" (suspensão 20/12–20/01 aplicada — CPC 220/CLT 775-A)" if pulou_recesso else ""))
+
+        if susp_uteis and not _SUSPENSAO_TRIBUNAL and any(
+                janela_superior(ini+timedelta(i)) for i in range((venc-ini).days+1)):
+            a_conferir=True
+            avisos.append("VENCIMENTO A CONFERIR SE O PROCESSO ESTÁ EM TRIBUNAL SUPERIOR: a contagem "
+                          "passou por dias de 21 a 31 de janeiro, que o CPC, art. 220, conta como úteis, "
+                          "mas tribunal superior pode suspender os prazos até 31/01 (o STJ, de 20/12/2026 "
+                          "a 31/01/2027, pela Portaria STJ/GP 1.038/2026; em outro ano ou tribunal, confira "
+                          "o ato dele). Nesse tribunal, o vencimento acima sai MAIS CEDO que o real: "
+                          "protocolar nele nunca é chegar tarde, mas ele não serve para afirmar que um ato "
+                          "da outra parte foi fora do prazo. Recalcule com --suspensao-tribunal-ate "
+                          "e a data final do ato (no STJ, 2027-01-31).")
     else:
         if susp_corr:
             venc=contar_corridos_com_suspensao(ini, dias)
@@ -1081,6 +1144,46 @@ def main():
         referencia=("CPP, art. 798, § 3º; CPC, art. 224, § 1º" if a.contagem=="corridos"
                     else "CPC, art. 224, § 1º")
         for linha in linhas_dia_a_dia(det,referencia): print(linha)
+
+
+
+    conf_linhas=None
+    if a.calendario is not None:
+        conf_linhas=[]
+        escopo={}
+
+
+
+        if a.processo:
+            try:
+                import numero_cnj as ncnj
+                comp = ncnj.componentes(a.processo)
+            except ImportError:
+                comp = None
+                conf_linhas.append("  aviso: `numero_cnj.py` nao esta ao lado deste script; "
+                      "--processo ignorado.")
+            if comp is None:
+                conf_linhas.append(f"  aviso: '{a.processo}' nao tem forma de numero CNJ; "
+                      f"--processo ignorado.")
+            else:
+                if comp.get("esfera"):
+                    escopo["esfera"]=comp["esfera"]
+                origem=comp.get("tribunal_origem") or []
+                if len(origem)==1:
+                    escopo["tribunal"]=origem[0]
+                elif len(origem)>1:
+                    conf_linhas.append(f"  aviso: o codigo do tribunal e AMBIGUO ({', '.join(origem)}); "
+                          f"informe --escopo tribunal=... para desempatar.")
+                if not comp.get("valido"):
+                    conf_linhas.append(f"  aviso: o digito verificador do numero NAO fecha "
+                          f"(seria {comp.get('dv_correto')}) — escopo derivado assim mesmo, "
+                          f"mas confira o numero.")
+        for par in a.escopo:
+            if "=" not in par: sys.exit(f"ERRO: --escopo espera NIVEL=VALOR (recebido: '{par}').")
+            nivel,valor=par.split("=",1); escopo[nivel.strip()]=valor.strip()
+        conf_linhas.append("— CONFERÊNCIA CONTRA A BASE DE CALENDÁRIO (modo AVISO) —")
+        conf_linhas.append("  O cálculo acima NÃO foi alterado por esta conferência.")
+        conf_linhas.extend(conferir_base(a.calendario or None,escopo,ini,venc,cal))
     if a.registrar:
 
 
@@ -1092,49 +1195,19 @@ def main():
              "natureza":"prescricional" if a.prescricional else ("decadencial" if a.decadencial else "processual"),
              "dias_uteis_restantes":restam,
              "urgente":0<=restam<=UTEIS_PARA_URGENTE,"vencido":restam<0,"referencia":hoje.isoformat(),
-             "cadeia":cadeia,"avisos":avisos,"argumentos":sys.argv[1:]}
+             "cadeia":cadeia,"avisos":avisos,"argumentos":sys.argv[1:],
+             "vencimento_a_conferir":a_conferir,
+             "suspensao_tribunal_ate":max(_SUSPENSAO_TRIBUNAL).isoformat() if _SUSPENSAO_TRIBUNAL else None,
+             "conferencia_calendario":conf_linhas,
+             "cobertura":COBERTURA.strip().split("\n")}
         if det is not None:
             reg["dia_a_dia"]=det
         with open(a.registrar,"w",encoding="utf-8") as fh:
             fh.write(json.dumps(reg,ensure_ascii=False,indent=2))
         print(f"Resultado registrado em {a.registrar} (artefato da fase prazo).")
-    if a.calendario is not None:
-
-
-        escopo={}
-
-
-
-        if a.processo:
-            try:
-                import numero_cnj as ncnj
-                comp = ncnj.componentes(a.processo)
-            except ImportError:
-                comp = None
-                print("  aviso: `numero_cnj.py` nao esta ao lado deste script; "
-                      "--processo ignorado.")
-            if comp is None:
-                print(f"  aviso: '{a.processo}' nao tem forma de numero CNJ; "
-                      f"--processo ignorado.")
-            else:
-                if comp.get("esfera"):
-                    escopo["esfera"]=comp["esfera"]
-                origem=comp.get("tribunal_origem") or []
-                if len(origem)==1:
-                    escopo["tribunal"]=origem[0]
-                elif len(origem)>1:
-                    print(f"  aviso: o codigo do tribunal e AMBIGUO ({', '.join(origem)}); "
-                          f"informe --escopo tribunal=... para desempatar.")
-                if not comp.get("valido"):
-                    print(f"  aviso: o digito verificador do numero NAO fecha "
-                          f"(seria {comp.get('dv_correto')}) — escopo derivado assim mesmo, "
-                          f"mas confira o numero.")
-        for par in a.escopo:
-            if "=" not in par: sys.exit(f"ERRO: --escopo espera NIVEL=VALOR (recebido: '{par}').")
-            nivel,valor=par.split("=",1); escopo[nivel.strip()]=valor.strip()
-        print("\n— CONFERÊNCIA CONTRA A BASE DE CALENDÁRIO (modo AVISO) —")
-        print("  O cálculo acima NÃO foi alterado por esta conferência.")
-        for linha in conferir_base(a.calendario or None,escopo,ini,venc,cal): print(linha)
+    if conf_linhas is not None:
+        print()
+        for linha in conf_linhas: print(linha)
     print(COBERTURA)
     print("Conferência final da intimação no DJEN e responsabilidade pelo protocolo: do advogado.")
 if __name__=="__main__": main()

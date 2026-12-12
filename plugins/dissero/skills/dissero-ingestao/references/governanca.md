@@ -151,8 +151,9 @@ Aprovação vale antes do disparo, não depois do efeito; a política é **mais 
 **A raiz do caso é declarada, não adivinhada:**
 
 ```
-python scripts/caso_raiz.py registrar --raiz "<pasta do caso>" --session-id <id da sessão>
+python scripts/caso_raiz.py registrar --raiz <pasta do caso> --session-id <id da sessão>
 ```
+Troque cada <marcador> pelo valor entre aspas simples; se o valor tiver apóstrofo, escreva-o como '\'' (no bash).
 
 **Registrar a raiz é o PRIMEIRO passo de qualquer trabalho com pasta de caso** — sem isso os controles caem no `cwd`. Resolução da raiz: `governanca-caso.md` §13.1; peça fora do temporário: `governanca-entrega.md` §13.1.
 
