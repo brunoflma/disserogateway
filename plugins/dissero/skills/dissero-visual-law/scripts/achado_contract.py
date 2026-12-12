@@ -29,6 +29,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 from schema_mini import validar_schema
+try:
+
+    import origem_conector
+except Exception:
+    origem_conector = None
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 SCHEMA_PADRAO = os.path.join(AQUI, "schema_achado.json")
@@ -213,7 +218,7 @@ def motivos_das_regras(achado, fontes):
                          "índice; confirme no documento do tribunal ou do órgão que o publicou")
         elif com_catalogo and (not meta_host or "confirmacao_teor" not in capacidades):
             erros.append("confirmação automática exige host exato catalogado com capacidade confirmacao_teor")
-        if texto((achado.get("discovery") or {}).get("provider")).lower() in ("datajud", "lexml"):
+        if _origem_datajud_lexml(achado):
             erros.append("DataJud/LexML não confirmam sozinhos o teor")
     if metodo == "none" and resultado == "confirmed":
         erros.append("confirmed não admite método none")
@@ -276,10 +281,97 @@ def motivos_das_regras(achado, fontes):
 
     erros.extend(motivos_situacao_tema(achado))
     erros.extend(motivos_status_sumula(achado))
+    erros.extend(motivos_da_origem(achado))
 
 
 
     return erros
+
+
+def _origem_datajud_lexml(achado):
+    'True quando a descoberta partiu do DataJud ou do LexML, no valor livre de antes da lista'
+
+    bruto = texto((achado.get("discovery") or {}).get("provider"))
+    if bruto.lower() in ("datajud", "lexml"):
+        return True
+    return bruto.lower() in ("outro:datajud", "outro:lexml")
+
+
+
+
+
+
+
+
+def motivos_da_origem(achado):
+    if origem_conector is None:
+        return []
+    d = achado.get("discovery") if isinstance(achado.get("discovery"), dict) else {}
+    erros = []
+    bruto = d.get("provider")
+    if origem_conector.eh_outro(bruto) and not origem_conector.valido(bruto):
+        erros.append(f"origem_outro_invalida: discovery.provider «{bruto}»: depois de «outro:» vem o "
+                     "nome do serviço, de 2 a 60 caracteres, só letras, números, espaço, ponto e "
+                     "hífen, com ao menos uma letra ou um número")
+    primeiro = origem_conector.normalizar(bruto)[0]
+    outros = d.get("outros")
+    if outros is None:
+        return erros
+    if not isinstance(outros, list):
+        return erros + ["origem_desconhecida: discovery.outros tem de ser uma lista"]
+    if len(outros) > origem_conector.MAX_CONECTORES:
+        erros.append(f"origem_conectores_excesso: discovery.outros traz {len(outros)} conectores; o "
+                     f"máximo é {origem_conector.MAX_CONECTORES}")
+    vistos = {origem_conector.chave_conector(primeiro)}
+    for o in outros:
+        try:
+            n = origem_conector.validar(o)
+        except origem_conector.ErroOrigem as e:
+            erros.append(f"{e.codigo}: discovery.outros traz «{o}», fora da lista de origens")
+            continue
+        k = origem_conector.chave_conector(n)
+        if k == origem_conector.chave_conector(primeiro):
+            erros.append(f"origem_repetida: discovery.outros repete a origem primeira «{o}»")
+        elif k in vistos:
+            erros.append(f"origem_repetida: discovery.outros traz «{o}» mais de uma vez")
+        vistos.add(k)
+    return erros
+
+
+def avisos_de_origem(dados):
+    'Avisos de migração: achado com `discovery.provider` gravado antes da lista fechada (valor'
+
+    if origem_conector is None:
+        return []
+    avisos = []
+    for i, a in enumerate((dados.get("achados") or []) if isinstance(dados, dict) else []):
+        if not isinstance(a, dict) or not isinstance(a.get("discovery"), dict):
+            continue
+        bruto = a["discovery"].get("provider")
+        if origem_conector.eh_outro(bruto) and not origem_conector.valido(bruto):
+            continue
+        _novo, aviso = origem_conector.normalizar(bruto)
+        if aviso:
+            avisos.append(f"achado[{i}]: {aviso}")
+    return avisos
+
+
+def migrar_origens(dados):
+    'Regrava `discovery.provider` de cada achado com o id da lista (pelo resolver; o que não'
+
+
+    if origem_conector is None:
+        return []
+    avisos = avisos_de_origem(dados)
+    for a in (dados.get("achados") or []) if isinstance(dados, dict) else []:
+        if not isinstance(a, dict) or not isinstance(a.get("discovery"), dict):
+            continue
+        d = a["discovery"]
+        primeiro, demais, _ = origem_conector.da_descoberta(d)
+        d["provider"] = primeiro
+        if "outros" in d or demais:
+            d["outros"] = demais
+    return avisos
 
 
 def _criterios_proprios_ausentes(achado):

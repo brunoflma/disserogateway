@@ -32,6 +32,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
 import conferencia_contract as conf
 import juntada_contract as jc
+from shell_seguro import citar as _citar, codigo as _codigo, FRASE_MARCADOR
 
 
 def _saida(payload, code=0):
@@ -132,7 +133,8 @@ def main(argv=None):
                            "o `lint_peca.py --juntada` lê este mesmo ledger ao conferir o .docx")
         return _saida(payload, 1)
     payload["nota"] = ("juntada conforme — a peça pode citar os documentos curados e o linter pode "
-                       "cruzar com `lint_peca.py <peca>.docx --juntada " + os.path.basename(args.tracker) + "`")
+                       "cruzar com " + _codigo("lint_peca.py <peca>.docx --juntada " + _citar(os.path.abspath(args.tracker)))
+                       + ". " + FRASE_MARCADOR)
     return _saida(payload, 0)
 
 

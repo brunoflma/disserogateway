@@ -70,6 +70,11 @@
 import sys, os, re, json, stat, time, argparse, tempfile, contextlib
 import html as _html
 from datetime import datetime, timezone
+try:
+    from shell_seguro import citar_partes as _citar_partes, codigo as _codigo, FRASE_MARCADOR as _FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import citar_partes as _citar_partes, codigo as _codigo, FRASE_MARCADOR as _FRASE_MARCADOR
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -125,10 +130,11 @@ def no_caso(caminho, session_id=None, leitura=True, opcao="--state"):
         elif origem == "atual":
             motivo += ("A última pasta registrada pode ser de outra sessão ou de outro caso, e "
                        "não é usada. ")
-        motivo += ("Passe o caminho completo em %s (\"<pasta do caso>/%s\"). Ou repita o "
+        motivo += ("Passe o caminho completo em %s (%s). Ou repita o "
                    "comando com --session-id <id da sessão>, depois de registrar a pasta com "
-                   "`caso_raiz.py registrar --raiz \"<pasta do caso>\" --session-id <id da "
-                   "sessão>`." % (opcao, caminho))
+                   "`caso_raiz.py registrar --raiz <pasta do caso> --session-id <id da "
+                   "sessão>`. %s" % (opcao, _codigo(opcao + " " + _citar_partes("<pasta do caso>/" + caminho)),
+                                      _FRASE_MARCADOR))
         raise CaminhoRecusado("caso_nao_resolvido", motivo)
     no_raiz = os.path.join(raiz, caminho)
     if leitura:

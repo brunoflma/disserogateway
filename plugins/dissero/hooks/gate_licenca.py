@@ -1866,8 +1866,11 @@ def vigiar_settings(settings=SETTINGS, estado=ESTADO, a_confirmar=None):
 
 
 
-        comando = (f'python "{_caminho_ativar(_raiz_do_plugin())}" --restaurar-chaves --settings "{settings}" '
-                   f'--copia "{ultima}"')
+
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from shell_seguro import citar as _citar
+        comando = (f'python {_citar(_caminho_ativar(_raiz_do_plugin()))} --restaurar-chaves '
+                   f'--settings {_citar(settings)} --copia {_citar(ultima)}')
         if ilegivel:
             o_que = "deixou de ser um JSON válido (o Claude Code pode ignorá-lo inteiro)"
             conserto = (f"Corrija o arquivo, ou restaure a cópia que o plugin guardou em {ultima}. "

@@ -71,6 +71,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import recibo_conferencia as rc
+from shell_seguro import citar as _citar, FRASE_MARCADOR
 from achado_contract import (FONTES_PADRAO, cadastro_incompleto_para_confirmar, carregar_json,
                              rebaixar_confirmacoes_sem_recibo, sha256_texto, texto,
                              validar_documento, violacoes_por_achado)
@@ -694,9 +695,9 @@ def comando_completar(achado, faltam):
     """O comando que completa o cadastro, ou "" se algo do que falta está no conteúdo conferido."""
     if not faltam or not all(c in FORA_DO_CONTEUDO for c, _ in faltam):
         return ""
-    opcoes = " ".join(f'{_OPCAO_DO_CAMPO[c]} "<valor>"' for c, _ in faltam)
-    return (f'python "{COMPLETAR_CADASTRO}" <achados.json> --id {texto(achado.get("id"))} '
-            f'{opcoes} --fonte "<endereço ou documento oficial>" --por "<nome de quem completou>"')
+    opcoes = " ".join(f'{_OPCAO_DO_CAMPO[c]} <valor>' for c, _ in faltam)
+    return (f'python {_citar(COMPLETAR_CADASTRO)} <achados.json> --id {_citar(texto(achado.get("id")))} '
+            f'{opcoes} --fonte <endereço ou documento oficial> --por <nome de quem completou>')
 
 
 def _pendencia_cadastro(achado, faltam, arquivo_recibo):
@@ -716,8 +717,8 @@ def _pendencia_cadastro(achado, faltam, arquivo_recibo):
             f"{texto(achado.get('id'))}: complete o cadastro pelo comando abaixo, com a fonte "
             f"oficial que mostra o valor e o nome de quem completou (nunca edite o arquivo à mão "
             f"nem presuma o valor), e registre de novo o MESMO recibo com `--recibo "
-            f"{arquivo_recibo}`: os julgados já registrados aparecem como já registrados, e este "
-            f"passa. Comando: {comando_completar(achado, faltam)}")
+            f"{_citar(arquivo_recibo)}`: os julgados já registrados aparecem como já registrados, e este "
+            f"passa. Comando: {comando_completar(achado, faltam)}. {FRASE_MARCADOR}")
     else:
         mensagem = (f"{ref}: Falta: {o_que}, no cadastro do julgado. Quem resolve: quem pesquisa o "
                     f"caso. Como: completar o cadastro a partir da fonte oficial e conferir este "
@@ -1145,9 +1146,9 @@ def _pendencia_estrategia(desselecionados, confirmados, saida):
     outros = [i for i in desselecionados if i not in confirmados]
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "estrategia_precedentes.py")
     selecionar = " ".join(f"--selecionar {i}" for i in desselecionados)
-    comando = (f'python "{script}" definir --achados "{saida}" '
+    comando = (f'python {_citar(script)} definir --achados {_citar(saida)} '
                f"--pesquisa-contraria concluida_sem_achado "
-               f'--consulta "<fonte>" "<termos>" AAAA-MM-DD '
+               f'--consulta <fonte> <termos> AAAA-MM-DD '
                f"--cobertura confirmada --revisada-em AAAA-MM-DD --valida-ate AAAA-MM-DD "
                f"{selecionar}")
     partes = []
@@ -1169,7 +1170,7 @@ def _pendencia_estrategia(desselecionados, confirmados, saida):
         "o registro inteiro e só grava se passar (não edite o arquivo à mão). Ajuste o estado "
         "(concluida_com_achado exige --achado-contrario com julgado classificado como contrário) "
         "e a cobertura (substituivel exige --autoridade-substituta; forcada exige "
-        "--fundamentacao-analogica) ao que a pesquisa mostrar. Comando: " + comando)
+        "--fundamentacao-analogica) ao que a pesquisa mostrar. Comando: " + comando + ". " + FRASE_MARCADOR)
     return {"codigo": "ESTRATEGIA_INCOMPLETA",
             "motivo": "confirmado pela tela, fora da peça até concluir a estratégia de precedentes",
             "confirmados_fora_da_peca": agora, "outros_fora_da_peca": outros,

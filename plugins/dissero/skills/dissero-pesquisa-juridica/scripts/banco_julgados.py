@@ -137,7 +137,7 @@ def importar(texto_resposta, hoje):
         achado = {
             "id": f"banco-{_slug(tese)}-{n}", "reference": _t(j.get("referencia")),
             "nature": _t(j.get("natureza")) or "acordao", "authority": _t(j.get("autoridade")),
-            "citation": cit, "discovery": {"provider": "banco_da_banca", "url": url or None},
+            "citation": cit, "discovery": {"provider": "advogado", "url": url or None},
             "official_url": url or None, "syllabus_literal": _t(j.get("trecho")), "full_text": None,
             "verification": {"result": "partial", "method": "none", "checked_at": None, "final_url": url or None,
                              "signals": {"banco_da_banca": True, "ultima_conferencia": conferido,

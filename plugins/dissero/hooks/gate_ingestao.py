@@ -46,6 +46,11 @@
 
 
 import sys, os, json, time
+try:
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -220,17 +225,18 @@ def decidir(evento, ledger_path=None, autorizacao_path=None):
 
     if autorizacao is None:
         estimativa = f"{paginas} página(s)" if paginas is not None else "sem estimativa de páginas"
+        _sid = _citar(session_id) if session_id else "<id>"
         return _deny(
             f"INGESTÃO NA NUVEM BLOQUEADA (governança §14): {estimativa} e não há aval do advogado "
             f"registrado para esta sessão. Cada chamada cria ou REEXECUTA o job no servidor. ANTES "
             f"de chamar, pergunte com o texto fixo de `python dissero-ingestao/scripts/consulta_conector.py mostrar "
-            f"--conector eluxi --conectado --session-id <id>`; com o sim EXPRESSO, registre: "
-            f"`python dissero-ingestao/scripts/autorizar_ingestao.py --session-id <id> --max-chamadas 1 "
-            f"[--max-paginas N] --escopo \"...\"` (ele resolve a raiz do caso e carimba "
+            f"--conector eluxi --conectado --session-id {_sid}`; com o sim EXPRESSO, registre: "
+            f"`python dissero-ingestao/scripts/autorizar_ingestao.py --session-id {_sid} --max-chamadas 1 "
+            f"[--max-paginas N] --escopo <palavras do advogado>` (ele resolve a raiz do caso e carimba "
             f"'concedido_em'); com o não, `consulta_conector.py registrar --conector eluxi "
             f"--resposta nao` e siga pela rota local. O limiar sem aval está "
             f"{'desativado' if limiar == 0 else f'configurado em {limiar} páginas'}; "
-            f"páginas, sozinhas, não dispensam o aval.")
+            f"páginas, sozinhas, não dispensam o aval. {FRASE_MARCADOR}")
 
     teto_chamadas = autorizacao.get("max_chamadas")
     if not isinstance(teto_chamadas, int) or isinstance(teto_chamadas, bool) or teto_chamadas < 1:

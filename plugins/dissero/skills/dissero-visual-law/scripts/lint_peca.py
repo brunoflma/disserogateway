@@ -91,6 +91,11 @@ anexa a saída ao voto (regimento: `references/conselho-revisor.md`).
 Stdlib apenas (importa `visual_law_core.py` e os módulos irmãos que ficam ao lado)."""
 import sys, os, re, json, unicodedata, zipfile
 import xml.etree.ElementTree as ET
+try:
+    from shell_seguro import citar_partes as _citar_partes, FRASE_MARCADOR as _FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import citar_partes as _citar_partes, FRASE_MARCADOR as _FRASE_MARCADOR
 
 
 
@@ -4105,7 +4110,8 @@ def _main(argv, relatorio):
                         f"L15 folha {', '.join(str(f) for f in sorted(folhas))} SEM conferência — "
                         f"a numeração do dataset não permite conferi-la ({detalhe}). Para que o "
                         f"L15 confira, reingira com `--numeracao autos --pagina-inicial <folha da "
-                        f"1ª página>`; sem isso a folha citada é responsabilidade da revisão (§3)")
+                        f"1ª página>`; sem isso a folha citada é responsabilidade da revisão (§3). "
+                        + _FRASE_MARCADOR)
                     continue
                 for trecho in trechos:
                     paginas = set()
@@ -4408,8 +4414,9 @@ def _main(argv, relatorio):
             f"do rito: a peça leva o julgado, a Relação leva a prova (selo, URL e ementa "
             f"literal, que o L9 proíbe na peça). 1º julgado: «{cite(julgados_citados[0])}». "
             f"Para o assistente (não repita ao advogado): gere-a com "
-            f"`python build_precedentes.py achados.json -o \"Relação de "
-            f"Precedentes — <caso>.docx\"` e relinte com `--precedentes achados.json`.")
+            f"`python build_precedentes.py achados.json -o "
+            f"{_citar_partes('Relação de Precedentes — <caso>.docx')}` e relinte com "
+            f"`--precedentes achados.json`. {_FRASE_MARCADOR}")
 
 
 

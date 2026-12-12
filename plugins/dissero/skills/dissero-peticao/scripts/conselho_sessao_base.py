@@ -4,7 +4,7 @@ Mora ao lado do conselho_sessao.py, que importa tudo daqui. Num arquivo só, o s
 no teto do conector, que recusa script servido maior que ele (truncado, ele não roda); os dois são
 servidos e selados, e `conselho_sessao.py conferir` confere os dois selos. Nada aqui lê o estado do
 disco nem resolve a pasta do caso: isso fica no principal, onde os testes o substituem."""
-import sys, os, json, copy, time, tempfile  # noqa: F401
+import sys, os, json, copy, time, tempfile, re  # noqa: F401
 from datetime import datetime, timezone  # noqa: F401
 
 
@@ -60,6 +60,41 @@ LOTE = ("o voto anterior ainda não foi mostrado ao advogado: emita e mostre o p
 
 CONVERSOR = ("o conversor desta cópia é anterior à 3.0.1: mostre o plenário inteiro a cada "
              "movimento e atualize a cópia da conta")
+
+
+# ESPELHO de `shell_seguro.citar` e `shell_seguro.codigo` (11/12/2026): este módulo e o produtor são
+# SERVIDOS pela conta e não importam nada fora dos dois, por isso a citação mora aqui também. A regra
+# (aspas simples; com apóstrofo, duplas quando literais, senão '\'') está no cabeçalho de
+# `_shared/shell_seguro.py`, e `_shared/test_shell_seguro.py` confere que as duas dão a mesma saída.
+def citar(valor):
+    s = str(valor)
+    if "'" not in s:
+        return "'" + s + "'"
+    if not re.search(r'[$`"]|\\\\|\\$|\\\n', s):
+        return '"' + s + '"'
+    return "'" + s.replace("'", "'\\''") + "'"
+
+
+def codigo(comando):
+    s = str(comando)
+    corridas = [len(m) for m in re.findall(r"`+", s)]
+    if not corridas:
+        return "`" + s + "`"
+    cerca = "`" * (max(corridas) + 1)
+    return cerca + " " + s + " " + cerca
+
+
+# ESPELHO de `shell_seguro.FRASE_MARCADOR` e `com_frase_marcador`: o marcador vai SEM aspas no
+# comando, e a mensagem diz uma vez como trocá-lo (o teste confere que a frase é idêntica).
+FRASE_MARCADOR = ("Troque cada <marcador> pelo valor entre aspas simples; se o valor tiver apóstrofo, "
+                  "escreva-o como '\\'' (no bash).")
+
+
+def com_frase_marcador(texto):
+    s = str(texto)
+    if FRASE_MARCADOR in s or not re.search(r"<(?=[^\W\d_]|\.\.\.|…)[^<>\n]*>", s):
+        return s
+    return s.rstrip() + ("\n  " if "\n" in s.rstrip() else " ") + FRASE_MARCADOR
 
 
 def _painel(state):
@@ -287,7 +322,8 @@ def _recusa_se_light(st, quem):
     if st.get("variante") == "light":
         raise Contrato([f"esta sessão é da Revisão Light, e {quem} é do Conselho completo. Na Revisão Light o "
                         f"revisor registra cada mandato com `mandato --id <mandato>` e a síntese com `mandato "
-                        f"--id relator`; depois, `proclamar`. Para o completo, `novo-ciclo --variante completo`."],
+                        f"--id relator`; depois, `proclamar`. Para o completo, `novo-ciclo --variante completo`. "
+                        f"{FRASE_MARCADOR}"],
                        "comando_do_completo_em_light")
 
 
@@ -321,8 +357,8 @@ def _bloco_escolha(state, quer="light"):
     if reg is None:
         raise Contrato([f"a Revisão Light não abre sem a escolha do advogado gravada em {pasta} ({motivo}). Faça a "
                         f"pergunta (`escolha_do_conselho.py pergunta`), espere a resposta e grave-a com "
-                        f"`escolha_do_conselho.py registrar --pasta \"{pasta}\" --variante light --palavras "
-                        f"\"<o que ele escreveu>\"`."], "light_sem_escolha")
+                        + codigo(f"escolha_do_conselho.py registrar --pasta {citar(pasta)} --variante light "
+                                 "--palavras <o que ele escreveu>") + ". " + FRASE_MARCADOR], "light_sem_escolha")
     if reg.get("variante") != quer:
         raise Contrato([f"o advogado escolheu o {reg.get('variante')} («{reg.get('palavras')}»), não a "
                         f"Revisão Light. Não troque por ele: se ele mudar de ideia, grave a nova escolha."],
@@ -522,17 +558,19 @@ def _proclamar_light(st, args):
 
 
 def _proximo_light(state, painel="painel_fragmento.py --registrar"):
-    return (f'Mostre ao advogado o painel da Revisão Light (`{painel}`, pela via da superfície, e `exibir --fase '
+    return (f'Mostre ao advogado o painel da Revisão Light ({codigo(painel)}, pela via da superfície, e `exibir --fase '
             f'distribuicao`). Despache UM revisor (subagente distinto do autor; sem a ferramenta, o próprio agente '
-            f'em série, só em risco baixo), rode `conselho_sessao.py lint --state "{os.path.abspath(state)}"` e '
+            f'em série, só em risco baixo), rode '
+            + codigo("conselho_sessao.py lint --state " + citar(os.path.abspath(state))) + ' e '
             f'registre cada mandato na ordem (merito, coerencia, escrita, conformidade) com `mandato --id <mandato> '
-            f'--agente-id <id> --voto aprovar|devolver --fundamentacao "..." --itens <lista do catálogo>`, depois a '
-            f'síntese (`mandato --id relator`) e `proclamar`, emitindo e mostrando o painel a cada um.')
+            f'--agente-id <id> --voto aprovar|devolver --fundamentacao <razões> --itens <lista do catálogo>`, depois a '
+            f'síntese (`mandato --id relator`) e `proclamar`, emitindo e mostrando o painel a cada um. '
+            + FRASE_MARCADOR)
 
 
 # 03/12/2026: três devoluções seguidas da mesma peça (ou capítulo) dizem que o defeito não está na
 # redação, e sim no mapa que a orienta. A quarta tentativa só abre com o mapa revisto pelo
-# advogado (`--mapa-revisto "<o que mudou>"`), o contrapeso desta guarda. Estado legado, sem
+# advogado (`--mapa-revisto <o que mudou>`), o contrapeso desta guarda. Estado legado, sem
 # `teto_devolucoes`, não tem teto (restrição nova nasce desligada).
 TETO_DEVOLUCOES = 3
 
@@ -548,7 +586,8 @@ def _msg_teto(st, devolucoes, teto, cmd):
     return (f"a peça '{st.get('peca')}' voltou {devolucoes} vezes da turma desde o último mapa, e o "
             f"teto é {teto}. Com {teto} devoluções o defeito está no mapa da peça (estratégia, ordem "
             f"dos capítulos ou escopo), não na redação: leve ao advogado o que se repetiu nos "
-            f"acórdãos, revisem juntos o mapa e só então abra o ciclo, com `{cmd}`.")
+            f"acórdãos, revisem juntos o mapa e só então abra o ciclo, com {codigo(cmd)}." + (
+                " " + FRASE_MARCADOR if "<" in cmd else ""))
 
 
 # 04/12/2026: voto às cegas. Cada vogal registra um voto PRELIMINAR com o primeiro retorno, antes
@@ -594,8 +633,8 @@ def _aviso_sem_preliminar(st, c, args):
         return []
     return [f"{NOMES[args.id]} votou sem o voto preliminar: nesta sessão cada vogal registra o "
             f"preliminar com o primeiro retorno, antes do debate (`cadeira --id {args.id} "
-            f"--voto-preliminar aprovar|devolver --fundamentacao \"<razões>\"`). O voto entrou, "
-            f"marcado como sem preliminar."]
+            f"--voto-preliminar aprovar|devolver --fundamentacao <razões>`). O voto entrou, "
+            f"marcado como sem preliminar. " + FRASE_MARCADOR]
 
 
 _ATA_PRELIM = "%s: voto preliminar selado, antes do debate"
@@ -637,4 +676,4 @@ def _resumo_cegas(st):
 # Tudo o que o principal usa, inclusive os nomes com sublinhado (o `import *` os pularia).
 __all__ = [_n for _n, _v in list(globals().items())
            if not _n.startswith("__") and type(_v) is not type(sys)]
-# selo dsr: sha256=64efde979c14a3a6f37625d2f7d8819927ffe8bbc37f1b65eba47707fd700010
+# selo dsr: sha256=15125a01c396d2fac1ae7d3cffea9d0a3a47d3d1fc1a692480cf1dcda4c19522

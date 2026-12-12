@@ -10,8 +10,9 @@ import subprocess
 import sys
 
 import acentuacao_pt
+from shell_seguro import citar as _citar, codigo as _codigo, FRASE_MARCADOR
 from achado_contract import (FONTES_PADRAO, MOTIVO_FALTA_RATIFICAR, SCHEMA_PADRAO, falta_ratificar,
-                             texto, validar_documento)
+                             avisos_de_origem, texto, validar_documento)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -143,9 +144,11 @@ def validar_procedencia_literal(dados):
         alvo.append(
             f"achado[{indice}]: TEOR SEM PROCEDÊNCIA VERBATIM ({nivel}) — {motivo}. "
             f"Transcrição de julgado sai exatamente como o tribunal escreveu, inclusive os "
-            f"erros dele. Ligue o teor ao documento com `python scripts/atestar_literal.py "
-            f"achados.json --id {texto(achado.get('id')) or '<id>'} --documento <acórdão>.pdf "
-            f"-o achados.json`")
+            f"erros dele. Ligue o teor ao documento com "
+            + _codigo("python scripts/atestar_literal.py achados.json --id "
+                      + (_citar(texto(achado.get("id"))) if texto(achado.get("id")) else "<id>")
+                      + " --documento <acórdão>.pdf -o achados.json")
+            + ". " + FRASE_MARCADOR)
     return erros, avisos
 
 
@@ -284,7 +287,9 @@ def main():
                         for i, a in enumerate(dados.get("achados") or [])
                         if isinstance(a, dict) and falta_ratificar(a)]
     avisos = (avisar_acentuacao(dados) + avisar_referencia_de_item(dados)
-              + avisos_fonte + avisos_proc + avisos_ratificar)
+              + avisos_fonte + avisos_proc + avisos_ratificar
+
+              + avisos_de_origem(dados))
     if avisos:
         out["avisos"] = avisos
     _emitir_trace(len(erros))

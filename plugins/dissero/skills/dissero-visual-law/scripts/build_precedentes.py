@@ -45,6 +45,8 @@
 
 
 
+
+
 import os, sys, json, re, argparse, shutil, hashlib, zipfile, tempfile, datetime
 
 try:
@@ -60,6 +62,10 @@ import acentuacao_pt
 import vocabulario_interno
 import estrategia_precedentes
 import achado_contract
+try:
+    import origem_conector
+except Exception:
+    origem_conector = None
 import docx_para_pdf
 
 
@@ -220,6 +226,77 @@ def link_descoberta(a):
     u = d.get("url") if isinstance(d, dict) else None
     u = u.strip() if isinstance(u, str) else ""
     return u if re.match(r"^https?://", u) else ""
+
+
+
+
+
+
+
+
+
+def origem(a):
+    '(rótulo do primeiro, [rótulos dos demais], id do primeiro, [ids dos demais]) ou None.'
+
+    if origem_conector is None:
+        return None
+    d = a.get("discovery")
+    if not isinstance(d, dict) or not d.get("provider"):
+        return None
+    primeiro, demais, avisos = origem_conector.da_descoberta(d)
+    if avisos and origem_conector.eh_outro(primeiro):
+        return None
+    rot = origem_conector.rotulo(primeiro)
+    if not vocabulario_interno.limpo(rot):
+        return None
+    pares = [(origem_conector.rotulo(o), o) for o in demais]
+    pares = [(r, o) for r, o in pares if vocabulario_interno.limpo(r)]
+    return rot, [r for r, _o in pares], primeiro, [o for _r, o in pares]
+
+
+def linha_origem(a):
+    o = origem(a)
+    if not o:
+        return ""
+    txt = f"**Origem da consulta:** {_esc(o[0])}"
+    if o[1]:
+        txt += "; também em: " + ", ".join(_esc(r) for r in o[1])
+    return txt
+
+
+def contagem_por_conector(usados):
+    '[(rótulo, quantos como primeira origem, quantos em que também apareceu)], na ordem em que'
+
+
+    ordem, rotulos, primeiro, tambem = [], {}, {}, {}
+    for a in usados:
+        o = origem(a)
+        if not o:
+            continue
+        rot1, rots, id1, ids = o
+        k1 = origem_conector.chave_conector(id1)
+        for rot, k in ((rot1, k1), *((r, origem_conector.chave_conector(i)) for r, i in zip(rots, ids))):
+            if k not in rotulos:
+                rotulos[k] = rot
+                ordem.append(k)
+        primeiro[k1] = primeiro.get(k1, 0) + 1
+        for i in ids:
+            k = origem_conector.chave_conector(i)
+            tambem[k] = tambem.get(k, 0) + 1
+    return [(rotulos[k], primeiro.get(k, 0), tambem.get(k, 0)) for k in ordem
+            if vocabulario_interno.limpo(rotulos[k])]
+
+
+def linha_contagem(usados):
+    partes = []
+    for rot, n1, n2 in contagem_por_conector(usados):
+        bits = []
+        if n1:
+            bits.append(f"{n1} como primeira origem")
+        if n2:
+            bits.append(f"{n2} em que também apareceu")
+        partes.append(f"{_esc(rot)}, " + " e ".join(bits))
+    return ("**Origem das consultas:** " + "; ".join(partes) + ".") if partes else ""
 
 
 NATUREZAS_JULGADO = ("acordao", "decisao_administrativa", None, "")
@@ -517,6 +594,9 @@ def montar_fonte(usados, caso="", estrategia=None):
                    "minuta enquanto ela se escreve, mas ou se confere cada um na fonte, ou ele "
                    "sai da peça antes do protocolo. A conferência é do advogado.",
                    ":::", ""]
+    contagem = linha_contagem(usados)
+    if contagem:
+        linhas += [contagem, ""]
     linhas += montar_parecer(estrategia)
     if any(a.get("estrategia_uso") for a in usados) or estrategia:
         linhas += ["# PRECEDENTES | UM A UM", ""]
@@ -578,6 +658,10 @@ def montar_fonte(usados, caso="", estrategia=None):
 
 
             linhas.append(f"**Link de descoberta (não conferido):** {_esc(desc)}")
+            linhas.append("")
+        orig = linha_origem(a)
+        if orig:
+            linhas.append(orig)
             linhas.append("")
         if not link and pend.get("falta"):
 

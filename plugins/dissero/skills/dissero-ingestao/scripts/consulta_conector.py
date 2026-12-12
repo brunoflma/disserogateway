@@ -33,6 +33,12 @@ import argparse
 import json
 import os
 import sys
+
+try:
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -196,8 +202,10 @@ def main(argv=None):
         return _saida({"ok": False, "erro": "--resposta deve ser sim ou nao"}, 2)
     if conector == "eluxi" and resposta == "sim":
         return _saida({"ok": False, "erro": "o sim do Eluxi é o aval de ingestão: registre com "
-                                            "autorizar_ingestao.py --session-id <id> --max-chamadas 1 "
-                                            "--escopo \"<o que ele autorizou>\""}, 2)
+                                            "autorizar_ingestao.py --session-id "
+                                            + (_citar(sid) if _s(sid) else "<id>")
+                                            + " --max-chamadas 1 --escopo <o que ele autorizou>. "
+                                            + FRASE_MARCADOR}, 2)
     dados[conector] = {"resposta": resposta, "session_id": sid,
                        "respondido_em": args.ts.strip() if _s(args.ts) else time.strftime("%Y-%m-%dT%H:%M:%S")}
     try:

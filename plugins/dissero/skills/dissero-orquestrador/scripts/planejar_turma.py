@@ -89,6 +89,8 @@ REFS = os.path.join(os.path.dirname(AQUI), "references")
 if AQUI not in sys.path:
     sys.path.insert(0, AQUI)
 
+from shell_seguro import citar as _citar, FRASE_MARCADOR
+
 try:
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -334,9 +336,10 @@ def _instrucao_leitura(rota, processo, arquivo, ini, fim):
             "processo": processo or None,
             "instrucao": ('ler_markdown(processo="%s", pagina_inicio=%d, pagina_fim=%d); depois: '
                           'python3 dissero-ingestao/scripts/gerar_conferencia.py --acrescentar-leitura '
-                          '--processo "%s" '
-                          '--paginas-lidas %d-%d --trechos <json [{pagina, trecho_literal}] citados>'
-                          % (alvo, ini, fim, alvo, ini, fim)),
+                          '--processo %s '
+                          '--paginas-lidas %d-%d --trechos <json [{pagina, trecho_literal}] citados>. %s'
+                          % (alvo, ini, fim, _citar(processo) if processo else "<processo>", ini, fim,
+                             FRASE_MARCADOR)),
         }
     return {
         "ferramenta": "Read",
@@ -545,7 +548,7 @@ def planejar(conferencia, oficios, teto, bloco_paginas=BLOCO_PAGINAS, overlap=OV
             avisos.append("documento %s tem rota eluxi mas o inventario nao traz `processo`: o leitor "
                           "nao consegue chamar ler_markdown — registre-o com "
                           "`dissero-ingestao/scripts/gerar_conferencia.py --indice-eluxi "
-                          "--processo <id>`" % doc_id)
+                          "--processo <id>`. " % doc_id + FRASE_MARCADOR)
         for b in blocos:
             ini, fim = b["paginas"]
             fatias.append({
@@ -725,13 +728,15 @@ def planejar(conferencia, oficios, teto, bloco_paginas=BLOCO_PAGINAS, overlap=OV
         simult_aval = PADRAO_SIMULTANEOS or 2
         plano["comando_aval"] = (
             'python scripts/autorizar_subagentes.py --session-id %s%s --max-simultaneos %d '
-            '--ondas %d --escopo "turma do caso: %d fatias de leitura + %d especialista(s) '
-            'apos o checkpoint"'
-            % (session_id or "<id da sessao>",
-               (' --raiz "%s"' % raiz_do_aval) if raiz_do_aval else "",
+            '--ondas %d --escopo %s'
+            % (_citar(session_id) if session_id else "<id da sessao>",
+               (" --raiz %s" % _citar(raiz_do_aval)) if raiz_do_aval else "",
                simult_aval,
                _teto_ondas(total_agentes + (ja_disparados or 0), simult_aval),
-               total_fatias, len(especialistas)))
+               _citar("turma do caso: %d fatias de leitura + %d especialista(s) apos o checkpoint"
+                      % (total_fatias, len(especialistas)))))
+        if not session_id:
+            plano["comando_aval"] += " " + FRASE_MARCADOR
 
     if motivos:
         plano["acao"] = "escalar"

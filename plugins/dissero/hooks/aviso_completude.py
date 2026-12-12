@@ -18,6 +18,11 @@
 
 
 import sys, os, json, re
+try:
+    from shell_seguro import FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import FRASE_MARCADOR
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -242,7 +247,7 @@ _MSG_SQUAD = ("[Dissero · squad] A redação está começando e esta peça EXIG
               "repartida entre agentes e nenhuma página fique sem leitor. Rode `squad.py init --area <área do caso>` "
               "e conclua a etapa `memoria` antes de redigir — a entrega será BARRADA sem isso. "
               "Se esta peça dispensa o squad, declare o motivo em `estado_peca.py init "
-              "--sem-squad \"<motivo>\"`.")
+              "--sem-squad <motivo>`. " + FRASE_MARCADOR)
 
 
 def _aviso_de_squad(st, state_path):

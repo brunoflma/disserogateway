@@ -53,6 +53,11 @@
 
 
 import sys, os, json, re, time
+try:
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import citar as _citar, FRASE_MARCADOR
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
@@ -607,7 +612,7 @@ def _decidir_teto(evento, ledger_path=None, autorizacao_path=None):
         return None
     limite = limite_comum
 
-    sid = session_id or "<id da sessão>"
+    sid = _citar(session_id) if session_id else "<id da sessão>"
 
 
     conta = (f"A contagem é cumulativa na sessão: entram os agentes de ciclos anteriores (do "
@@ -630,8 +635,8 @@ def _decidir_teto(evento, ledger_path=None, autorizacao_path=None):
             f"advogado para o novo ciclo — pergunte a ele; este bloqueio não autoriza nada —, "
             f"registre o acréscimo ANTES de disparar: "
             f"`python scripts/autorizar_subagentes.py --session-id {sid} --somar K "
-            f"--escopo \"<palavras do advogado>\"` (K = agentes do ciclo; o aval original fica "
-            f"preservado em {AUTORIZACAO_NAME} e o acréscimo vale só para esta sessão).")
+            f"--escopo <palavras do advogado>` (K = agentes do ciclo; o aval original fica "
+            f"preservado em {AUTORIZACAO_NAME} e o acréscimo vale só para esta sessão). {FRASE_MARCADOR}")
     return _deny(
         f"DISPARO DE SUBAGENTE BLOQUEADO (governança §13): sem aval expresso o teto é "
         f"{PADRAO_SIMULTANEOS} agentes em 1 onda, e a sessão já disparou {ja}. "
@@ -639,9 +644,9 @@ def _decidir_teto(evento, ledger_path=None, autorizacao_path=None):
         f"Aprovação vale ANTES do efeito: peça o aval EXPRESSO ao advogado e registre "
         f"{AUTORIZACAO_NAME} na RAIZ DO CASO rodando "
         f"`python scripts/autorizar_subagentes.py --session-id {sid} "
-        f"--max-simultaneos N --ondas N --escopo \"...\"`, com N × N de pelo menos {ja + 1} "
+        f"--max-simultaneos N --ondas N --escopo <palavras do advogado>`, com N × N de pelo menos {ja + 1} "
         f"(ele resolve a raiz e preenche 'concedido_em'). A turma do Conselho (5 +2 do art. "
-        f"942) é o caso previsto — mas também exige o aval registrado.")
+        f"942) é o caso previsto — mas também exige o aval registrado. {FRASE_MARCADOR}")
 
 
 def _onde_procurou(autz, session_id):

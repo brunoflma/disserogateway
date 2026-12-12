@@ -74,6 +74,7 @@ import sys
 from urllib.parse import urlparse
 
 import estrategia_precedentes as ep
+from shell_seguro import citar as _citar, codigo as _codigo, FRASE_MARCADOR
 import procedencia_literal as pl
 from achado_contract import FONTES_PADRAO, carregar_json, texto, validar_documento
 from verificar_citacao import _norm, confere_numero, confere_relator
@@ -119,7 +120,7 @@ URL_OFICIAL_SEM_ACHADO = "URL_OFICIAL_SEM_ACHADO"
 REMEDIO_ENDERECO = ("informe o endereço do documento no portal do tribunal com "
                     "--url-oficial {id}=https://<endereço oficial>, ou, se o advogado baixou o "
                     "inteiro teor no sistema do tribunal (PJe, e-SAJ) e não há endereço, pergunte "
-                    "onde baixou e rode de novo com --origem \"<as palavras dele>\"")
+                    "onde baixou e rode de novo com --origem <as palavras dele>. " + FRASE_MARCADOR)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -377,7 +378,7 @@ def aviso_pesquisa_tentada(saida):
     if not pasta:
         return None
     script = os.path.join(AQUI, "pesquisa_tentada.py")
-    comando = f'python "{script}" registrar --pasta "{pasta}" --achados "{arq}"'
+    comando = f"python {_citar(script)} registrar --pasta {_citar(pasta)} --achados {_citar(arq)}"
     return {"arquivo": os.path.abspath(saida), "comando": comando,
             "mensagem": ("o registro da pesquisa (PESQUISA_TENTADA.json) lacrou o arquivo de "
                          "achados pelo hash e ficou INVÁLIDO com esta gravação: registre a "
@@ -592,12 +593,14 @@ def main():
                 f"liberar.")
             out["para_o_assistente"] = (
                 "Nada foi confirmado aqui: o PDF prova o trecho, não a conferência de pessoa. "
-                "Gere a lista da tela (`folha_atestacao.py achados.json -o "
-                "CONFERENCIA_PENDENTE.json`), abra a conferência com `preparar_conferencia` e, "
+                "Gere a lista da tela ("
+                + _codigo("folha_atestacao.py " + _citar(a.arquivo) + " -o CONFERENCIA_PENDENTE.json")
+                + "), abra a conferência com `preparar_conferencia` e, "
                 "avisado de que clicaram Encerrar e liberar, registre o recibo do encerramento "
                 "(o de conferência aberta não libera) de `recibo_da_conferencia` com "
-                "`registrar_confirmacao_manual.py achados.json --recibo <envelope.json> -o "
-                "achados.json`.")
+                + _codigo("registrar_confirmacao_manual.py " + _citar(a.arquivo) + " --recibo <envelope.json> -o "
+                          + _citar(a.arquivo))
+                + ". " + FRASE_MARCADOR)
         sem_achado = [{"id": i, "url": u, "codigo": URL_OFICIAL_SEM_ACHADO,
                        "motivo": ("nenhum achado com este ID foi atestado nesta rodada (ID "
                                   "inexistente, sem documento casado ou já liberado): confira "

@@ -97,6 +97,8 @@ def _roteiros_conhecidos():
 if AQUI not in sys.path:
     sys.path.insert(0, AQUI)
 
+from shell_seguro import citar as _citar, codigo as _codigo, FRASE_MARCADOR
+
 try:
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -417,8 +419,8 @@ def squad_da_area(area, catalogo=None):
         "a area '%s' nao tem equipe no catalogo de squads, e o squad e obrigatorio na peca. Como "
         "seguir: (1) abra o squad da area mais proxima com --squad <id> (o civel, %s, e o "
         "residual); ou (2) se esta peca nao deve passar pela turma, declare a dispensa no "
-        "nascimento dela: estado_peca.py init ... --sem-squad \"<motivo>\". Squads disponiveis: %s"
-        % (area, SQUAD_RESIDUAL, validos))
+        "nascimento dela: estado_peca.py init ... --sem-squad <motivo>. Squads disponiveis: %s. %s"
+        % (area, SQUAD_RESIDUAL, validos, FRASE_MARCADOR))
 
 
 def _validar_contra_schema(estado):
@@ -488,8 +490,9 @@ def _carregar_estado(path):
 
     if not os.path.isfile(path):
         raise Contrato(["nao ha SQUAD_STATE em %s: o squad deste caso ainda nao foi aberto. Rode "
-                        "`squad.py init --area <area do caso> --state \"%s\" --objetivo ... "
-                        "--polo ...` (ou `--squad <id>`) antes deste comando" % (path, path)])
+                        "%s (ou `--squad <id>`) antes deste comando. %s"
+                        % (path, _codigo("squad.py init --area <area do caso> --state %s --objetivo <objetivo> "
+                                         "--polo <polo>" % _citar(path)), FRASE_MARCADOR)])
     return _validar_estado(_ler_json(path, "SQUAD_STATE"))
 
 
@@ -563,16 +566,19 @@ def _sensibilidade_do_estado(estado, conferencia):
             avisos.append(
                 "politica de dados LOCAL do squad: o documento %s consta ingerido por rota %r "
                 "(remota) no inventario. AVISO, nao rebaixamento - se ele for sigiloso, declare "
-                "com `squad.py documento --id %s --sensibilidade sigiloso`"
-                % (rotulo, copia.get("rota"), rotulo))
+                "com %s"
+                % (rotulo, copia.get("rota"),
+                   _codigo("squad.py documento --id " + (_citar(doc_id) if doc_id else "<doc_id>")
+                           + " --sensibilidade sigiloso")
+                   + ("" if doc_id else ". " + FRASE_MARCADOR)))
         novos.append(copia)
     if sem_declaracao:
         avisos.append(
             "documento(s) do inventario NAO declarado(s) no estado do squad: %s. O plano NAO "
             "presume sigilo (presumir barraria caso legitimo) nem os trata como publicos em "
             "silencio: a ausencia da declaracao fica DITA. Declare com `squad.py documento "
-            "--id <doc_id> --sensibilidade ... --rota ...` antes de despachar leitor por rota "
-            "remota" % ", ".join(sem_declaracao))
+            "--id <doc_id> --sensibilidade <sensibilidade> --rota <rota>` antes de despachar leitor por rota "
+            "remota. %s" % (", ".join(sem_declaracao), FRASE_MARCADOR))
     enriquecida = dict(conferencia)
     enriquecida["documentos"] = novos
     return enriquecida, avisos

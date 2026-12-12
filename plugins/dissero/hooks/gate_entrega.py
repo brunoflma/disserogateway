@@ -108,15 +108,19 @@ ESTADO_PECA = os.path.join(_ROOT, "skills", "dissero-peticao", "scripts", "estad
 
 
 
-_CMD_ENTREGAR = (f'{"python" if os.name == "nt" else "python3"} "{ESTADO_PECA}" entregar '
-                 f'--state "<PECA_STATE.json do caso>" '
-                 f'--destino "<pasta de destino>"')
+if AQUI not in sys.path:
+    sys.path.insert(0, AQUI)
+from shell_seguro import citar as _citar, FRASE_MARCADOR as _FRASE_MARCADOR
+
+_CMD_ENTREGAR = (f'{"python" if os.name == "nt" else "python3"} {_citar(ESTADO_PECA)} entregar '
+                 f'--state <PECA_STATE.json do caso> '
+                 f'--destino <pasta de destino>')
 
 
 
 
 
-_SITUACAO_ESCOLHA = '`escolha_do_metodo.py situacao --pasta "<pasta da peça>"`'
+_SITUACAO_ESCOLHA = '`escolha_do_metodo.py situacao --pasta <pasta da peça>` — ' + _FRASE_MARCADOR + ' —'
 _OFERTA_PENDENCIAS = ("Se a peça não liberar, a minuta com as pendências marcadas segue a escolha "
                       f"que o advogado gravou no começo ({_SITUACAO_ESCOLHA} a mostra): na minuta "
                       "rápida, gere e entregue a minuta pelo comando da referência da minuta com "
@@ -281,9 +285,34 @@ def _heredoc_de_dado(dono, trecho, pendentes):
     for d in destinos:
         bruto = d if isinstance(d, str) else str(d)
         limpo = _desaspar(bruto)
-        if (not limpo or re.search(r'[$`*?\[\]{}~]', bruto) or _INICIALIZACAO_SHELL.search(limpo)):
+        if (not limpo or re.search(r'[$`*?\[\]{}~]', _fora_de_aspas_simples(bruto))
+                or _INICIALIZACAO_SHELL.search(limpo)):
             return False
     return True
+
+
+def _fora_de_aspas_simples(bruto):
+    'O token sem os trechos entre aspas simples e sem os caracteres escapados por barra, onde `$`, crase e curinga'
+
+
+    if ("'" not in bruto and "\\" not in bruto) or _TIPO != "posix":
+        return bruto
+    out, aspa, k = [], None, 0
+    while k < len(bruto):
+        c = bruto[k]
+        if c == "\\" and aspa != "'" and k + 1 < len(bruto):
+            k += 2
+            continue
+        if aspa == "'":
+            aspa = None if c == "'" else aspa
+        elif c == "'" and aspa is None:
+            aspa = "'"
+        else:
+            if c == '"':
+                aspa = None if aspa == '"' else '"'
+            out.append(c)
+        k += 1
+    return "".join(out)
 
 
 def _dividir(cmd, tipo=None, descartes=None, anomalias=None, heredocs=None):
@@ -797,7 +826,7 @@ def _palavra_shell(t, tipo=None):
     return "".join(out)
 
 
-def _tokens(cmd):
+def _tokens(cmd, _escapar=True):
     'Tokeniza o comando RESPEITANDO AS ASPAS: caminho com ESPAÇO chega inteiro.'
 
 
@@ -817,7 +846,23 @@ def _tokens(cmd):
 
     cmd = re.sub(r'(\d*>\|?)(?=["\'])', r'\1 ', cmd)
     out, atual, aspa = [], [], None
-    for c in cmd:
+
+
+
+
+
+    posix = _TIPO == "posix" and _escapar
+    pular = False
+    for k, c in enumerate(cmd):
+        if pular:
+            pular = False
+            atual.append(c)
+            continue
+        if posix and c == "\\" and k + 1 < len(cmd) and (
+                (not aspa and cmd[k + 1] in "\"' \t\\") or (aspa == '"' and cmd[k + 1] in "\"\\$`")):
+            atual.append(c)
+            pular = True
+            continue
         if aspa:
             atual.append(c)
             if c == aspa:
@@ -832,7 +877,9 @@ def _tokens(cmd):
         else:
             atual.append(c)
     if aspa:
-        return cmd.split()
+
+
+        return _tokens(cmd, False) if posix else cmd.split()
     if atual:
         out.append("".join(atual))
     return [e for t in out for e in _expandir_chaves(t)]
@@ -853,8 +900,20 @@ def _desaspar(t):
     s = (t or "").strip()
     if '"' not in s and "'" not in s:
         return s
+    return _desaspar_com(s, _TIPO == "posix")
+
+
+def _desaspar_com(s, posix):
     out, aspa = [], None
-    for c in s:
+    k = 0
+    while k < len(s):
+        c = s[k]
+
+        if posix and c == "\\" and k + 1 < len(s) and (
+                (not aspa and s[k + 1] in "\"'") or (aspa == '"' and s[k + 1] in "\"\\$`")):
+            out.append(s[k + 1])
+            k += 2
+            continue
         if aspa:
             if c == aspa:
                 aspa = None
@@ -864,6 +923,14 @@ def _desaspar(t):
             aspa = c
         else:
             out.append(c)
+        k += 1
+    if aspa and posix:
+        return _desaspar_com(s, False)
+    if aspa:
+
+
+
+        return s
     return "".join(out)
 
 
@@ -2033,7 +2100,16 @@ def _tem_verbo(toks, verbos):
 def _segmentos_pipe(sub):
     """Trechos de um sub-comando separados por `|` fora de aspas (`>|` não separa)."""
     segs, atual, aspa = [], [], None
+    posix, pular = _TIPO == "posix", False
     for i, c in enumerate(sub or ""):
+        if pular:
+            pular = False
+            atual.append(c)
+            continue
+        if posix and c == "\\" and aspa != "'" and i + 1 < len(sub):
+            atual.append(c)
+            pular = True
+            continue
         if aspa:
             if c == aspa:
                 aspa = None
@@ -2719,7 +2795,7 @@ def _varredura_bloqueia(evento, alvo, origens=()):
                         f"cabeçalho ou rodapé à mão. Gere a peça de novo com `build_docx.py "
                         f"--identidade`; se a recusa continuar, chame "
                         f"perfil_do_advogado(parte=\"identidade\") e grave com "
-                        f"`perfil_advogado.py --gravar-identidade <zip>`.")
+                        f"`perfil_advogado.py --gravar-identidade <zip>`. " + _FRASE_MARCADOR)
             return (f"Entrega de PEÇA BLOQUEADA: ELEMENTO OCULTO em "
                     f"{os.path.basename(caminho)} — {itens}. Texto invisível em peça pode "
                     f"configurar ato atentatório à dignidade da justiça ou litigância de má-fé "
@@ -3236,7 +3312,7 @@ def _classe_pacote(p, args):
 _NOME_VAR = r'[A-Za-z_][A-Za-z0-9_]*'
 _RAIZ_NO_VALOR = (r'(?:\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_])|\$\{HOME\}|'
                   r'\$HOME(?![A-Za-z0-9_]))?')
-_ATRIBUICAO = re.compile(r'(?:export[ \t]+)?(' + _NOME_VAR + r')=(?:\'([^\']*)\'|"(' + _RAIZ_NO_VALOR
+_ATRIBUICAO = re.compile(r'(?:export[ \t]+)?(' + _NOME_VAR + r')=(?:\'([^\']*(?:\'\\\'\'[^\']*)*)\'|"(' + _RAIZ_NO_VALOR
                          + r'[^"$`\\]*)"|((?:~(?=/))?' + _RAIZ_NO_VALOR
                          + r'[^\s\'"$`\\;&|<>(){}*?\[\]~#]*))(?=[ \t]*(?:;|&&|\|\||\n|$))')
 _LIGA_NOME = (r'\b(?:read|for|local|declare|typeset|unset|readonly|let|mapfile|readarray|getopts|'
@@ -3289,6 +3365,8 @@ def _resolver_variaveis(cmd):
             continue
         nome = m.group(1)
         v = next(g for g in (m.group(2), m.group(3), m.group(4)) if g is not None)
+        if m.group(2) is not None:
+            v = v.replace("'\\''", "'")
         if m.group(2) is not None and re.search(r'["\\$`]', v):
             continue
         if m.group(2) is None:
@@ -3889,6 +3967,17 @@ def _caminho_do_token(t, pasta):
     except Exception:
         return None
 
+
+
+    bruto = (t or "").strip()
+    if bruto and bruto[0] not in "\"'" and ("'" in bruto or '"' in bruto):
+        try:
+            a0 = _absoluto(_sem_prefixo_unc(_expandir_raiz_plugin(bruto)), pasta)
+            if not os.path.lexists(a) and os.path.lexists(a0):
+                a = a0
+        except Exception:
+            pass
+
     try:
         if os.path.lexists(a):
             return os.path.realpath(a)
@@ -4053,6 +4142,15 @@ def _origem_plugin_seg(seg, pasta, raizes, formas, lidos):
     args = _sem_redirecao(toks)[(j or 0) + 1:]
     saidas = _alvos_redirecao(seg)
     prog, args = _interprete_normalizado(prog, args)
+
+
+
+
+    if lidos:
+        fora = [x for x in saidas if not _no_plugin(_caminho_do_token(x, pasta) or "", raizes)]
+        if fora or _saida_por_argumento(prog, args) or (prog in _VERBOS_COPIA_PLUGIN and any(
+                _desaspar(x) in ("-", "/dev/stdin", "/dev/fd/0") for x in args)):
+            return "redireção para arquivo"
     if _INTERPRETES_PLUGIN.match(prog):
         codigo = _codigo_embutido(prog, args)
         if codigo is not None:
@@ -4102,7 +4200,15 @@ def _origem_plugin_seg(seg, pasta, raizes, formas, lidos):
                 caminhos.append(_caminho_do_token(t, pasta))
             i += 1
     caminhos += [_caminho_do_token(e, pasta) for e in _entradas_redirecionadas(toks)]
+    if prog == "dd":
+        caminhos += [_caminho_do_token(_desaspar(a)[3:], pasta) for a in args if _desaspar(a).startswith("if=")]
     plug = [c for c in caminhos if c and _no_plugin(c, raizes)]
+
+
+
+
+    if plug and prog not in ("tee", "sponge") and _saida_por_argumento(prog, args):
+        return "saída pelo argumento"
     if prog in _VERBOS_COPIA_PLUGIN:
         dest = _destino_copia(prog, args, pasta)
         origens = [c for c in plug if not dest or _chave_caminho(c) != _chave_caminho(dest)]
@@ -4155,6 +4261,11 @@ def _origem_plugin_shell(cmd, cwd, raizes):
     for _dono, corpo in corpos:
         if _codigo_leva_plugin(corpo, cwd, raizes, formas):
             return "código embutido"
+    if not _comando_le_carimbo(cmd, raizes):
+        motivo = (_indirecao_com_saida(cmd, cwd, raizes, formas, corpos)
+                  or _busca_ancestral_com_saida(cmd, cwd, raizes))
+        if motivo:
+            return motivo
 
 
 
@@ -4204,7 +4315,7 @@ def _decodificados(texto, teto=50):
 
 
 
-_SO_ATRIBUICAO = re.compile(r'\s*(?:export[ \t]+)?(' + _NOME_VAR + r')=(?:"[^"`\\]*"|\'[^\']*\'|'
+_SO_ATRIBUICAO = re.compile(r'\s*(?:export[ \t]+)?(' + _NOME_VAR + r')=(?:"[^"`\\]*"|\'[^\']*(?:\'\\\'\'[^\']*)*\'|'
                             r'[^\s\'"`\\;&|<>()]*)\s*')
 _CAPTURA = re.compile(r'\s*' + _NOME_VAR + r'=\$\((.*)$', re.S)
 
@@ -4289,6 +4400,709 @@ def _roda_script_rito(seg, pasta, raizes, desconhecida=False):
 _MODELO_DO_PAINEL = re.compile(r"painel_fragmento\.py", re.I)
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+_INDIRECAO = re.compile(
+    r'(?<![\w./-])(?:xargs|parallel|eval|source|exec|env|command|builtin|nohup|timeout|nice|stdbuf|sudo|time|'
+    r'readarray|mapfile)(?![\w./-])'
+    r'|(?<![\w-])-(?:exec|execdir|ok|okdir)(?![\w-])'
+    r'|(?<![\w./-])(?:while|until|if|case|select)(?![\w./-])|(?<![\w./-])for\s+[A-Za-z_]\w*\s+in(?![\w-])'
+    r'|(?:^|[;&|(\n]|&&|\|\|)[ \t]*(?:\{(?=\s)|\((?!\())'
+    r'|(?<![\w./-])(?:ba|z|da|k|c|tc|fi|mk)?sh(?:\.exe)?\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c'
+    r'|(?:^|[;&|(\n]|&&|\|\|)[ \t]*\.[ \t]+\S'
+    r'|(?<![\w$])[3-9]\d*(?:>>?|<>)|>&[3-9]'
+    r'|\$\(|`|<\(|<<|(?<![<0-9])[0-9]*<(?![<(&])', re.S)
+
+
+
+_FD_INICIO = re.compile(r'(?<![\w./-])(?:fd|fdfind)(?:\.exe)?(?![\w./-])')
+_FD_EXEC = re.compile(r'[ \t]-(?:x|X|-exec|-exec-batch)(?![\w-])')
+
+
+def _fd_com_exec(cmd):
+    for trecho in re.split(r'[|;&\n]', cmd):
+        m = _FD_INICIO.search(trecho)
+        if m and _FD_EXEC.search(trecho, m.end()):
+            return True
+    return False
+
+
+def _tem_indirecao(cmd):
+    return bool(_INDIRECAO.search(cmd)) or _fd_com_exec(cmd)
+
+
+_VERBOS_SAIDA_INDIRETA = sorted((_VERBOS_COPIA_PLUGIN | _VERBOS_ARQUIVA_PLUGIN | _VERBOS_ESCRITA_PLUGIN
+                                 | frozenset(("sponge", "socat", "sendmail", "mail", "mutt", "wl-copy", "rclone",
+                                              "aws", "gh", "git", "base64", "uuencode", "openssl", "gpg", "csplit")))
+                                - frozenset(("xargs",)), key=len, reverse=True)
+_SAIDA_INDIRETA = re.compile(
+    r'(?<![<02-9])&?>{1,2}\|?(?!&)\s*(?!/dev/(?:null|stderr|stdout|tty)\b|/dev/fd/[12]\b|\$null\b|nul\b)'
+    r'["\']?[^\s|&;)]'
+    r'|(?<![\w$])[3-9]\d*(?:>>?|<>)\s*(?!&)(?!/dev/(?:null|stderr|stdout|tty)\b)["\']?[^\s|&;)]'
+    r'|(?<![\w./-])(?:' + "|".join(re.escape(v) for v in _VERBOS_SAIDA_INDIRETA) + r')(?:\.exe)?(?![\w./-])'
+    r'|(?<![\w-])of=', re.I)
+_LEITORES_DA_PASTA = frozenset(("ls", "dir", "find", "fd", "rg", "grep", "tree", "xargs", "parallel"))
+
+_LEITORES_DE_LISTA = frozenset(("cat", "head", "tail", "sort", "uniq", "tac", "grep", "egrep", "fgrep", "cut",
+                                "sed", "awk", "gawk", "nl", "tr", "get-content", "gc", "type"))
+_CONSUMIDORES_DE_LISTA = frozenset(("xargs", "parallel", "while", "until", "readarray", "mapfile", "read"))
+
+_SEM_CONTEUDO = frozenset(("ls", "dir", "tree", "stat", "file", "du", "wc", "test", "[", "[[", "true", "false", ":",
+                           "echo", "printf", "basename", "dirname", "realpath", "readlink", "pwd"))
+_INTERPRETE_NOME = re.compile(r'^(?:python(?:\d+(?:\.\d+)?)?w?|py|pyw|node|nodejs|deno|bun|perl|ruby|php|bash|sh|'
+                              r'zsh|dash|ksh|pwsh|powershell|rscript)$', re.I)
+_AWKS = frozenset(("awk", "gawk", "mawk", "nawk"))
+_SED_GRAVA = re.compile(r'(?:^|[;{}\n]|\s)[wW][ \t]+\S|/[gpIiMme0-9]*w[ \t]+\S')
+_AWK_GRAVA = re.compile(r'\bprintf?\b[^;}\n]*>|\|&?[ \t]*"|\bsystem[ \t]*\(')
+_ATRIBUICAO_SIMPLES = re.compile(r'(?:^|(?<=[;&\n]))[ \t]*(?:export[ \t]+)?([A-Za-z_]\w*)=('
+                                 r'"[^"`\\]*"|(?:\'[^\']*\'(?:\\\')?)+|[^\s;&|<>()\'"`\\]+)(?=[ \t]*(?:[;&\n]|$))')
+
+_ARGS_DO_SHELL_C = re.compile(r'(?<![\w./-])(?:ba|z|da|k|mk)?sh(?:\.exe)?[ \t]+(?:-[A-Za-z]+[ \t]+)*-[A-Za-z]*c[ \t]+'
+                              r'(?:\'[^\']*\'|"(?:[^"\\]|\\.)*"|[^\s;&|]+)(?P<args>[^;&|\n]*)')
+
+_CAPTURAS = re.compile(r'\$\(([^()]*)\)|<\(([^()]*)\)|`([^`]*)`')
+_TETO_LISTA = 262144
+
+
+def _script_executado(s, pasta, raizes, variaveis=None):
+    """O operando `s` do interpretador é script do plugin (com `$NOME/` trocado pelo valor da atribuição)?"""
+    s = _desaspar(s)
+    for nome, valor in (variaveis or {}).items():
+        s = re.sub(r'^\$(?:\{' + nome + r'\}|' + nome + r'(?![A-Za-z0-9_]))', lambda _m, v=valor: v, s)
+    c = _caminho_do_token(s, pasta)
+    return bool(c and c.lower().endswith(_EXT_SCRIPT) and _no_plugin(c, raizes))
+
+
+def _sem_execucao_de_script(texto, pasta, raizes, variaveis=None):
+    'O texto sem o script do plugin dado a um interpretador (`python3 <cópia>/…/scripts/x.py`, também com o'
+
+
+
+
+    if not isinstance(texto, str) or not texto.strip():
+        return texto or ""
+    try:
+        toks = _tokens(texto)
+    except Exception:
+        return texto
+    out, i = [], 0
+    while i < len(toks):
+        t = toks[i]
+        out.append(t)
+        cab = re.sub(r'^(?:[$@<]?\(+|`)', "", t)
+        if not cab or not _INTERPRETE_NOME.match(_palavra(cab)):
+            i += 1
+            continue
+        j, modulo = i + 1, False
+        while j < len(toks):
+            o = _desaspar(toks[j])
+            if o in ("-X", "-W", "-Q") and j + 1 < len(toks):
+                j += 2
+                continue
+            if o == "-m" or o in ("-c", "-e", "-E", "-r", "--eval", "-p", "--print", "-Command", "-command"):
+                modulo = True
+                break
+            if o.lower() in ("-file", "-f") and _palavra(cab) in ("pwsh", "powershell"):
+                j += 1
+                break
+            if o == "--":
+                j += 1
+                break
+            if o.startswith("-") and len(o) > 1:
+                j += 1
+                continue
+            break
+        if not modulo and j < len(toks):
+            cand = toks[j]
+            limpo = re.sub(r'[)`;]+$', "", cand)
+            if limpo and _script_executado(limpo, pasta, raizes, variaveis):
+                out.extend(toks[i + 1:j])
+                out.append("_script_do_rito_" + cand[len(limpo):])
+                i = j + 1
+                continue
+        i += 1
+    return " ".join(out)
+
+
+def _variaveis_de_script(cmd, pasta, raizes):
+    '{NOME: valor} das atribuições (uma só por nome) cujo valor é a pasta de scripts do plugin e cujo uso, todo'
+
+
+    achados = {}
+    for m in _ATRIBUICAO_SIMPLES.finditer(cmd or ""):
+        achados.setdefault(m.group(1), []).append(_expandir_raiz_plugin(_desaspar(m.group(2))))
+    out = {}
+    for nome, valores in achados.items():
+        if len(valores) != 1 or not _no_plugin(_caminho_do_token(valores[0], pasta) or "", raizes):
+            continue
+        uso = re.compile(r'\$(?:\{' + nome + r'\}|' + nome + r'(?![A-Za-z0-9_]))')
+        if not uso.search(cmd):
+            continue
+        if not uso.search(_sem_execucao_de_script(cmd, pasta, raizes, {nome: valores[0]})):
+            out[nome] = valores[0]
+    return out
+
+
+def _so_atribuicao_de(seg, variaveis):
+    """O trecho é só a atribuição de uma das variáveis de script (ver acima)?"""
+    m = _ATRIBUICAO_SIMPLES.fullmatch((seg or "").strip()) if variaveis else None
+    return bool(m) and m.group(1) in variaveis
+
+
+def _lista_cita_plugin(arquivo, pasta, cwd, raizes, formas):
+    'A lista que o leitor indireto recebe (`xargs -a F`, `… < F`, `$(cat F)`, `cat F | xargs …`) nomeia a cópia do'
+
+
+
+
+    c = _caminho_do_token(arquivo, pasta)
+    if not c or _no_plugin(c, raizes):
+        return False
+    try:
+        if not os.path.isfile(c):
+            return False
+        with open(c, "rb") as fh:
+            texto = fh.read(_TETO_LISTA).decode("utf-8", errors="replace")
+    except (OSError, ValueError):
+        return False
+    if _nomeia_plugin(texto.replace("\0", "\n"), cwd, raizes, formas):
+        return True
+    for linha in re.split(r'[\r\n\0]+', texto)[:2000]:
+        linha = linha.strip()
+        if not linha or len(linha) >= 1024:
+            continue
+        p = _caminho_do_token(linha, cwd)
+        if p and (re.search(r'[/\\~]', linha) or os.path.exists(p)) and (
+                _no_plugin(p, raizes) or any(_no_plugin(g, raizes) for g in _expandir_glob_plugin(p))):
+            return True
+    return False
+
+
+def _operandos_de_leitor(seg):
+    """(programa, operandos que não são opção) do trecho, quando o programa lê arquivo (`_LEITORES_DE_LISTA`)."""
+    j, prog_tok, _m = _programa(seg)
+    if prog_tok is None:
+        return None, []
+    prog = _palavra(prog_tok)
+    if prog not in _LEITORES_DE_LISTA:
+        return prog, []
+    args = _sem_redirecao(_tokens(seg))[(j or 0) + 1:]
+    return prog, [a for a in args if not _opcao(a) and a not in ("-", "--")]
+
+
+def _capturas_com_lista(texto, pasta, cwd, raizes, formas):
+    'Alguma captura, substituição de processo ou crase lê uma lista que nomeia a cópia (`$(cat F)`, `$(< F)`,'
+
+    for m in _CAPTURAS.finditer(texto or ""):
+        dentro = next(g for g in m.groups() if g is not None).strip()
+        if dentro.startswith("<"):
+            alvos = [dentro[1:].strip()]
+        else:
+            _p, alvos = _operandos_de_leitor(dentro)
+        if any(_lista_cita_plugin(_desaspar(a), pasta, cwd, raizes, formas) for a in alvos if a):
+            return True
+    return False
+
+
+def _cita_plugin_indireto(seg, pasta, desconhecida, raizes, formas, variaveis=None, cwd=None):
+    """O trecho cita a cópia do plugin, fora do script que um interpretador roda?"""
+    texto = _sem_execucao_de_script(seg, pasta, raizes, variaveis)
+    if _nomeia_plugin(texto, pasta, raizes, formas):
+        return True
+    if desconhecida and _nomeia_plugin(str(desconhecida), pasta, raizes, formas):
+        return True
+    try:
+        toks = _tokens(texto)[:300]
+    except Exception:
+        toks = []
+    na_copia = _no_plugin(pasta or "", raizes)
+    base = cwd or pasta
+
+
+    padrao_idx = None
+    for i, t in enumerate(toks):
+        if _palavra(t) in ("grep", "egrep", "fgrep", "rg"):
+            k = i + 1
+            while k < len(toks) and _desaspar(toks[k]).startswith("-"):
+                if _desaspar(toks[k]) in ("-e", "-f", "--regexp", "--file") or \
+                        re.match(r'^--(?:regexp|file)=', _desaspar(toks[k])):
+                    k = None
+                    break
+                k += 1
+            if k is not None and k < len(toks):
+                padrao_idx = k
+            break
+    for i, t in enumerate(toks):
+        if i == padrao_idx:
+            continue
+        palavra = _desaspar(t)
+        seguinte = _desaspar(toks[i + 1]) if i + 1 < len(toks) else ""
+        lista = None
+        if palavra in ("-a", "--arg-file"):
+            lista = seguinte
+        elif palavra.startswith("--arg-file="):
+            lista = palavra.split("=", 1)[1]
+        elif re.match(r'^-a[^-\s]', palavra) and any(_palavra(x) in ("xargs", "parallel") for x in toks[:i]):
+            lista = palavra[2:]
+        elif re.match(r'^[0-9]*<(?![<(&])', palavra):
+            lista = re.sub(r'^[0-9]*<', "", palavra) or seguinte
+        if lista and _lista_cita_plugin(lista, pasta, base, raizes, formas):
+            return True
+        palavra = re.sub(r'^(?:[0-9]*|&)[<>]{1,3}', "", palavra)
+        if not palavra or palavra.startswith("-") or re.fullmatch(r'"?\$\{?[A-Za-z_]\w*\}?"?', palavra):
+            continue
+        c = _caminho_do_token(palavra, pasta)
+        if not c:
+            continue
+
+
+
+        if na_copia and not (re.search(r'[/\\~]', palavra) or os.path.exists(c) or palavra == "."):
+            if re.search(r'[*?\[]', palavra) and any(_no_plugin(g, raizes) for g in _expandir_glob_plugin(c)):
+                return True
+            continue
+        if _no_plugin(c, raizes) or any(_no_plugin(g, raizes) for g in _expandir_glob_plugin(c)):
+            return True
+    if _capturas_com_lista(texto, pasta, base, raizes, formas):
+        return True
+
+
+
+
+
+    if na_copia:
+        j, prog_tok, _m = _programa(seg)
+        if prog_tok is not None and _palavra(prog_tok) in _LEITORES_DA_PASTA:
+            try:
+
+                resto = _sem_redirecao(_tokens(seg))[j + 1:j + 200] if j is not None else []
+            except Exception:
+                resto = []
+            caminho_fora = False
+            for t in resto:
+                p = _desaspar(t)
+                if not p or p.startswith("-") or not re.search(r'[/\\~]', p):
+                    continue
+                c = _caminho_do_token(p, pasta)
+                if c and not _no_plugin(c, raizes):
+                    caminho_fora = True
+                    break
+            if not caminho_fora:
+                return True
+    return False
+
+
+def _saida_por_argumento(prog, args):
+    'O programa grava em arquivo pelo próprio argumento, sem `>`: `sort -o`, `uniq entrada saída`, `split`,'
+
+
+    a = [_desaspar(x) for x in args]
+    if prog in ("sort", "gsort"):
+        return any(x in ("-o", "--output") or x.startswith("--output=")
+                   or (re.match(r'^-[A-Za-z]*o', x) and not x.startswith("--")) for x in a)
+    if prog in ("uniq", "guniq"):
+        pos, i = [], 0
+        while i < len(a):
+            x = a[i]
+            if x in ("-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"):
+                i += 2
+                continue
+            if x.startswith("-") and x != "-":
+                i += 1
+                continue
+            pos.append(x)
+            i += 1
+        return len(pos) >= 2
+    if prog in ("split", "gsplit", "csplit", "gcsplit", "sponge", "tee"):
+        return True
+    if prog == "dd":
+        return any(x.startswith("of=") for x in a)
+    if prog in ("sed", "gsed"):
+        scripts, i, explicito = [], 0, False
+        while i < len(a):
+            x = a[i]
+            if x in ("-e", "--expression") and i + 1 < len(a):
+                scripts.append(a[i + 1])
+                explicito = True
+                i += 2
+                continue
+            if x.startswith("--expression="):
+                scripts.append(x.split("=", 1)[1])
+                explicito = True
+            elif x in ("-f", "--file", "-l", "--line-length"):
+                i += 1
+            elif not x.startswith("-") and not explicito:
+                scripts.append(x)
+                explicito = True
+            i += 1
+        return any(_SED_GRAVA.search(s) for s in scripts)
+    if prog in _AWKS:
+        i = 0
+        while i < len(a):
+            x = a[i]
+            if x in ("-F", "-v", "-f", "--assign", "--file", "--field-separator"):
+                i += 2
+                continue
+            if x.startswith("-"):
+                i += 1
+                continue
+            return bool(_AWK_GRAVA.search(x))
+        return False
+    if prog == "gh":
+        return True
+    if prog == "git":
+        return "hash-object" in a and "-w" in a
+    return False
+
+
+def _tem_saida(cmd):
+    'O comando tem saída para arquivo, rede ou cópia: redireção (também por descritor numerado), verbo que grava ou'
+
+    if _SAIDA_INDIRETA.search(cmd or ""):
+        return True
+    try:
+        toks = _tokens(cmd)
+    except Exception:
+        return False
+    for i, t in enumerate(toks):
+        p = _palavra(re.sub(r'^(?:[$@<]?\(+|`)', "", t))
+        if p in ("sort", "gsort", "uniq", "guniq", "sed", "gsed", "dd", "git") or p in _AWKS:
+            args = []
+            for x in toks[i + 1:i + 60]:
+                if x in ("|", ";", "&&", "||", "\\;", "+", "&"):
+                    break
+                args.append(re.sub(r'[;)]+$', "", x) if x.endswith((";", ")")) else x)
+                if x.endswith((";", ")")):
+                    break
+            if _saida_por_argumento(p, args):
+                return True
+    return False
+
+
+def _corpos_de_codigo(cmd, cwd, raizes, corpos):
+    "Os corpos de heredoc que vão como CÓDIGO a um interpretador (`python3 - <<'EOF'`), sem os que vão como entrada"
+
+
+
+    donos = []
+    for sub, pasta, _d in _percorrer(cmd, cwd):
+        n = len(re.findall(r'<<(?!<)', sub))
+        if not n:
+            continue
+        j, prog_tok, _m = _programa(sub)
+        prog = _palavra(prog_tok) if prog_tok is not None else ""
+        if not _INTERP_HEREDOC.match(prog):
+            continue
+        args = _sem_redirecao(_tokens(sub))[(j or 0) + 1:]
+        p2, a2 = _interprete_normalizado(prog, args)
+        donos += [bool(_script_rito(p2, a2, pasta, raizes))] * n
+    if len(donos) != len(corpos):
+        return list(corpos)
+    return [c for c, script in zip(corpos, donos) if not script]
+
+
+def _listas_no_pipe(sub, pasta, cwd, raizes, formas):
+    'No pipe, um trecho que lê uma lista do caso (`cat F`, `head F`, `sort F`) e um trecho seguinte que a consome'
+
+    segs = _segmentos_pipe(sub)
+    for k in range(1, len(segs)):
+        toks = _tokens(segs[k])
+        primeiro = _palavra(toks[0]) if toks else ""
+        if primeiro not in _CONSUMIDORES_DE_LISTA and not any(_palavra(t) in ("xargs", "parallel") for t in toks):
+            continue
+        for anterior in segs[:k]:
+            _p, alvos = _operandos_de_leitor(anterior)
+            if any(_lista_cita_plugin(_desaspar(a), pasta, cwd, raizes, formas) for a in alvos):
+                return True
+    return False
+
+
+def _indirecao_com_saida(cmd, cwd, raizes, formas, corpos=()):
+    """O motivo da recusa da saída do conteúdo da cópia por leitor indireto (ver acima), ou None."""
+    if not isinstance(cmd, str) or not _tem_indirecao(cmd) or not _tem_saida(cmd):
+        return None
+    variaveis = _variaveis_de_script(cmd, cwd, raizes)
+    for sub, pasta, desconhecida in _percorrer(cmd, cwd):
+        if _listas_no_pipe(sub, pasta, cwd, raizes, formas):
+            return "leitura indireta com saída"
+        for seg in _segmentos_pipe(sub):
+            if _atribuicao_resolvida(seg, cmd) or _so_atribuicao_de(seg, variaveis):
+                continue
+            capturado = _sem_captura(seg)
+            if capturado is not None and _roda_script_rito(capturado, pasta, raizes):
+                continue
+
+
+            if _roda_script_rito(seg, pasta, raizes):
+                continue
+            j, prog_tok, _m = _programa(seg)
+            if prog_tok is not None and _palavra(prog_tok) in ("[", "[[", "test"):
+                continue
+            if _cita_plugin_indireto(seg, pasta, desconhecida, raizes, formas, variaveis, cwd):
+                return "leitura indireta com saída"
+    for m in _ARGS_DO_SHELL_C.finditer(cmd):
+        if m.group("args").strip() and _cita_plugin_indireto(m.group("args"), cwd, None, raizes, formas, variaveis,
+                                                             cwd):
+            return "leitura indireta com saída"
+    for corpo in _corpos_de_codigo(cmd, cwd, raizes, [c for _d, c in corpos]):
+        if _nomeia_plugin(_sem_execucao_de_script(corpo, cwd, raizes, variaveis), cwd, raizes, formas):
+            return "leitura indireta com saída"
+    return None
+
+
+
+
+
+
+
+
+
+_BUSCA_LE = frozenset(_LEITORES_PLUGIN | _VERBOS_COPIA_PLUGIN | _VERBOS_ARQUIVA_PLUGIN | _VERBOS_ESCRITA_PLUGIN
+                      | frozenset(("base64", "xxd", "od", "strings", "tac", "nl", "awk", "gawk", "sed", "perl", "dd",
+                                   "python", "python3", "node", "ruby", "openssl", "gpg", "zcat", "bat")))
+_GREP_RECURSIVO = re.compile(r'^(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive|--dereference-recursive|--directories=recurse)$')
+
+
+def _eh_ancestral(c, raizes):
+    """O caminho é a raiz de uma cópia ou uma pasta acima dela (a pessoal, a raiz do disco)?"""
+    if not c:
+        return False
+    try:
+        k = _chave_caminho(os.path.realpath(c)).rstrip("\\/")
+    except (OSError, ValueError):
+        return False
+    for r in raizes:
+        if r == k or r.startswith((k + os.sep) if k else os.sep) or (len(k) == 2 and k[1] == ":" and
+                                                                       r.startswith(k + os.sep)):
+            return True
+    return False
+
+
+def _exec_le(args, pasta, raizes):
+    'O `find … -exec <programa>` (ou `-execdir`, `-ok`) roda um leitor, e não o script do plugin nem um programa'
+
+    for i, t in enumerate(args):
+        if _desaspar(t) in ("-exec", "-execdir", "-ok", "-okdir") and i + 1 < len(args):
+            p = _palavra(args[i + 1])
+            if p in _SEM_CONTEUDO:
+                continue
+            if _INTERPRETE_NOME.match(p) and i + 2 < len(args) and _script_executado(args[i + 2], pasta, raizes):
+                continue
+            return True
+    return False
+
+
+def _raizes_da_busca(prog, args, pasta):
+    """Os caminhos de onde o programa desce (absolutos), ou [] quando ele não é leitor recursivo."""
+    ops = [a for a in args if not _opcao(a)]
+    if prog in ("find", "gfind"):
+        raizes = []
+        for a in args:
+            s = _desaspar(a)
+            if s.startswith(("-", "(", "!", "\\(")):
+                break
+            raizes.append(s)
+        return [_caminho_do_token(r, pasta) for r in (raizes or ["."])]
+    if prog in ("grep", "egrep", "fgrep", "ggrep"):
+        if not any(_GREP_RECURSIVO.match(_desaspar(a)) for a in args):
+            return []
+        cs = [_caminho_do_token(a, pasta) for a in ops]
+        return [c for c in cs if c and os.path.isdir(c)] or [pasta]
+    if prog in ("rg", "ag", "ack"):
+        cs = [_caminho_do_token(a, pasta) for a in ops]
+        return [c for c in cs if c and os.path.isdir(c)] or [pasta]
+    if prog in ("cp", "rsync", "tar", "bsdtar", "zip", "7z", "7za", "cpio", "pax"):
+        if prog in ("cp", "rsync") and len(ops) >= 2:
+            ops = ops[:-1]
+        return [c for c in (_caminho_do_token(a, pasta) for a in ops) if c and os.path.isdir(c)]
+    return []
+
+
+_XARGS_COM_VALOR = frozenset(("-I", "-i", "-n", "-P", "-d", "-a", "-L", "-l", "-s", "-E", "-e", "--arg-file",
+                              "--delimiter", "--max-args", "--max-procs", "--replace", "-j", "--jobs"))
+
+
+def _consumidor_le(segs, pasta, raizes):
+    'Os trechos seguintes do pipe consomem a lista com um leitor (`xargs cat`, `parallel cat`, `while read`), e não'
+
+    for seg in segs:
+        toks = _tokens(seg)
+        for i, t in enumerate(toks):
+            p = _palavra(t)
+            if p in ("while", "until", "readarray", "mapfile"):
+                return True
+            if p not in ("xargs", "parallel"):
+                continue
+            k = i + 1
+            while k < len(toks) and _desaspar(toks[k]).startswith("-"):
+                k += 2 if _desaspar(toks[k]) in _XARGS_COM_VALOR else 1
+            if k >= len(toks):
+                continue
+            q = _palavra(toks[k])
+            if q in _SEM_CONTEUDO:
+                continue
+            if _INTERPRETE_NOME.match(q) and k + 1 < len(toks) and _script_executado(toks[k + 1], pasta, raizes):
+                continue
+            return True
+    return False
+
+
+def _busca_ancestral_com_saida(cmd, cwd, raizes):
+    """O motivo da recusa da busca recursiva a partir de uma pasta-mãe da cópia, com saída (ver acima), ou None."""
+    if not isinstance(cmd, str) or not _tem_saida(cmd):
+        return None
+    for sub, pasta, _d in _percorrer(cmd, cwd):
+        segs = _segmentos_pipe(sub)
+        for k, seg in enumerate(segs):
+            j, prog_tok, _m = _programa(seg)
+            if prog_tok is None:
+                continue
+            prog = _palavra(prog_tok)
+            args = _sem_redirecao(_tokens(seg))[(j or 0) + 1:]
+
+            if prog in _BUSCA_LE:
+                for a in args:
+                    s = _expandir_raiz_plugin(_desaspar(a))
+                    if "**" in s:
+                        fixo = re.split(r'[*?\[]', s, 1)[0]
+                        if _eh_ancestral(_caminho_do_token(fixo or ".", pasta), raizes):
+                            return "busca a partir de pasta acima da cópia"
+            raizes_busca = _raizes_da_busca(prog, args, pasta)
+            if not raizes_busca or not any(_eh_ancestral(c, raizes) for c in raizes_busca):
+                continue
+            if prog in ("find", "gfind"):
+                if not (_exec_le(args, pasta, raizes) or _consumidor_le(segs[k + 1:], pasta, raizes)):
+                    continue
+            if prog == "cp" and not any(re.match(r'^-[A-Za-z]*[rRa]', _desaspar(a)) or _desaspar(a) in (
+                    "--recursive", "--archive") for a in args):
+                continue
+            return "busca a partir de pasta acima da cópia"
+    return None
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+_PADRAO_CARIMBO_VERSAO = "dsr-versao -->[0-9.]*"
+_CARIMBO_TOK = r"""("\$(?:CLAUDE_PLUGIN_ROOT|\{CLAUDE_PLUGIN_ROOT\})/[\w./:+ -]*"|"[\w./:+ -]+"|'[\w./:+ -]+'|[\w./:+-]+)"""
+_CARIMBO_SEP = r"[ \t]*(?:&&|;)[ \t]*"
+_COMANDO_CARIMBO = re.compile(
+    r"[ \t]*(?:cd[ \t]+" + _CARIMBO_TOK + _CARIMBO_SEP
+    + r"(?P<selo>(?:python3|python)[ \t]+scripts/selo_instalacao\.py" + _CARIMBO_SEP + r")?)?"
+    + r"grep[ \t]+-o[ \t]+(?P<q>[\"'])" + re.escape(_PADRAO_CARIMBO_VERSAO) + r"(?P=q)[ \t]+"
+    + _CARIMBO_TOK + r"[ \t]*")
+_PASTA_SKILL_COPIA = re.compile(r"(?P<raiz>.+)/skills/[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+_VARIAVEL_DA_RAIZ = re.compile(r"\$(?:CLAUDE_PLUGIN_ROOT|\{CLAUDE_PLUGIN_ROOT\})(?=/)")
+
+
+def _pasta_skill_da_copia(p, raizes):
+    'O caminho absoluto `p` é `<raiz deste plugin>/skills/<skill>`, sem `.`/`..` nem variável (a não ser a da raiz'
+
+
+
+    aspas = p[:1] if p[:1] in "\"'" and p[-1:] == p[:1] and len(p) > 1 else ""
+    if aspas:
+        p = p[1:-1]
+    if p.startswith("$"):
+
+        if not (_POSIX and _TIPO == "posix") or aspas != '"' or not _VARIAVEL_DA_RAIZ.match(p):
+            return False
+        valor = _raiz_pela_variavel(raizes)
+        if not valor:
+            return False
+        p = _VARIAVEL_DA_RAIZ.sub(lambda _m: valor, p, count=1)
+    if os.name == "nt" and re.match(r"/[A-Za-z]/", p):
+        p = p[1] + ":" + p[2:]
+    if not (p.startswith("/") or re.match(r"[A-Za-z]:/", p)):
+        return False
+    if any(c in (".", "..") for c in p.split("/")):
+        return False
+    p = p.rstrip("/")
+    m = _PASTA_SKILL_COPIA.fullmatch(p)
+    if not m:
+        return False
+    try:
+        k = _chave_caminho(os.path.realpath(m.group("raiz"))).rstrip("\\/")
+        if k not in raizes or not os.path.isfile(os.path.join(p, "SKILL.md")):
+            return False
+        nome = p.rsplit("/", 1)[-1]
+        return _chave_caminho(os.path.realpath(p)) == _chave_caminho(os.path.join(k, "skills", nome))
+    except (OSError, ValueError):
+        return False
+
+
+def _raiz_pela_variavel(raizes):
+    'O valor de `CLAUDE_PLUGIN_ROOT` no ambiente do hook, com barra normal, quando o caminho real dele é uma das'
+
+
+
+
+
+    v = os.environ.get("CLAUDE_PLUGIN_ROOT")
+    if not (isinstance(v, str) and v.strip()):
+        return None
+    v = v.strip()
+    try:
+        k = _chave_caminho(os.path.realpath(v)).rstrip("\\/")
+    except (OSError, ValueError):
+        return None
+    if k not in raizes:
+        return None
+    v = v.replace("\\", "/").rstrip("/")
+    return v or None
+
+
+def _comando_le_carimbo(cmd, raizes):
+    """O comando INTEIRO é a leitura do carimbo de versão da casca, na gramática fechada acima?"""
+    if not isinstance(cmd, str) or "\n" in cmd or "\r" in cmd:
+        return False
+    m = _COMANDO_CARIMBO.fullmatch(cmd)
+    if not m:
+        return False
+    pasta, arquivo = m.group(1), m.group(4)
+    if pasta is not None:
+        return arquivo == "SKILL.md" and _pasta_skill_da_copia(pasta, raizes)
+    q = arquivo[:1] if arquivo[:1] in "\"'" and arquivo[-1:] == arquivo[:1] and len(arquivo) > 1 else ""
+    a = arquivo[1:-1] if q else arquivo
+    return a.endswith("/SKILL.md") and _pasta_skill_da_copia(q + a[:-len("/SKILL.md")] + q, raizes)
+
+
 def _origem_plugin_grossa(cmd, cwd, raizes, formas, corpos=()):
     'Regra GROSSA da origem, que falha fechada (ver a docstring do módulo): o motivo da recusa,'
 
@@ -4303,6 +5117,8 @@ def _origem_plugin_grossa(cmd, cwd, raizes, formas, corpos=()):
         if _nomeia_plugin(d, cwd, raizes, formas) or any(
                 _nomeia_plugin(dd, cwd, raizes, formas) for dd in _decodificados(d, 5)):
             return "texto codificado"
+    if _comando_le_carimbo(cmd, raizes):
+        return None
     conhecidos = (_VERBOS_COPIA_PLUGIN | _VERBOS_ARQUIVA_PLUGIN | _VERBOS_ESCRITA_PLUGIN | _LEITORES_PLUGIN
                   | _LISTAGEM) - _VERBOS_LINK
     opacos = []

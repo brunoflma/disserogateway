@@ -72,6 +72,11 @@ try:
     import etapa_tentada
 except Exception:
     etapa_tentada = None
+try:
+    from shell_seguro import citar as _citar, codigo as _codigo, FRASE_MARCADOR, com_frase_marcador
+except ImportError:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from shell_seguro import citar as _citar, codigo as _codigo, FRASE_MARCADOR, com_frase_marcador
 
 NOME = "ESCOLHA_DO_METODO.json"
 SCHEMA = "dsr.escolha_do_metodo.v1"
@@ -99,9 +104,20 @@ O_QUE_FICOU_SEM_FAZER = ("jurisprudência não confirmada, estratégia e roteiro
 ETAPAS_ANTES_DA_REDACAO = (("briefing", "o levantamento do caso"), ("prazo", "o cálculo do prazo"),
                            ("estrategia", "a estratégia, com a aprovação do advogado"),
                            ("mapa", "o roteiro de argumentos, com a aprovação do advogado"))
-ETAPAS_DEPOIS = (("verificacao", "verificação das citações"), ("visual_law", "formatação"),
+ETAPAS_DEPOIS = (("verificacao", "verificação das citações"),
+
+
+
+                 ("relacao_precedentes", "relação de precedentes"),
+                 ("visual_law", "formatação"),
                  ("lint", "conferência final"), ("conselho", "revisão do Conselho"))
+ETAPA_RELACAO = "relacao_precedentes"
 PECA_STATE = "PECA_STATE.json"
+
+
+
+MARCA_RELACAO = "relacao-precedentes:sha256="
+ACHADOS = "achados.json"
 
 
 ACEITE = "ACEITE_DAS_PENDENCIAS.json"
@@ -174,8 +190,10 @@ def _sha_lista(gaps):
     return hashlib.sha256(json.dumps(list(gaps), ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+
 _RX_CHAMADA_ACEITE = re.compile(r'(?<![A-Za-z0-9_])(?:python[0-9.]*|py)(?:\.exe)?["\']?\s+(?:-[A-Za-z]\s+)*'
-                                r'["\']?[^"\';&|]*?escolha_do_metodo\.py["\']?\s+aceitar-pendencias\b[^;&|]*--palavras',
+                                r'["\']?[^"\';&|]*?escolha_do_metodo\.py["\']?\s+aceitar-pendencias\b'
+                                r'(?:"[^"]*"|\'[^\']*\'|[^;&|"\'])*?--palavras',
                                 re.I)
 _SO_LE = re.compile(r'\s*(?:grep|rg|sed|cat|head|tail|less|more|type|select-string|get-content|findstr)\b', re.I)
 
@@ -550,8 +568,15 @@ def _tentativa(pasta, fase, st=None):
     return t
 
 
-def _parada_etapa_depois(fase, nome):
-    return ("PARADA: o advogado escolheu o MÉTODO COMPLETO, e a minuta com pendências ainda não sai.\n"
+def _pasta_cmd(pasta):
+    'A pasta da peça já citada para o bash (`shell_seguro.citar`), ou o marcador NU quando ela não'
+
+
+    return _citar(os.path.abspath(pasta)) if pasta else "<pasta da peça>"
+
+
+def _parada_etapa_depois(fase, nome, pasta=None):
+    return com_frase_marcador("PARADA: o advogado escolheu o MÉTODO COMPLETO, e a minuta com pendências ainda não sai.\n"
             f"  Falta: {nome}, que não foi feita nem tentada.\n"
             "  O que fazer AGORA: faça essa etapa pelo método (a skill de petição diz como) e registre-a no "
             "registro da peça; se ela falhar, o registro guarda a falha, que entra na lista de pendências.\n"
@@ -559,44 +584,51 @@ def _parada_etapa_depois(fase, nome):
             "como abrir os revisores do Conselho ou o verificador das citações, o tempo da sessão acabou), "
             "registre a tentativa (restando "
             "pendência, o gerador então faz a pergunta das pendências ao advogado): "
-            f"`etapa_tentada.py registrar --pasta \"<pasta da peça>\" --etapa {fase} --motivo "
-            "script_falhou|sem_subagente|tempo_esgotado [--codigo-saida <n>] --detalhe \"<o que aconteceu>\"`.\n"
+            + _codigo(f"etapa_tentada.py registrar --pasta {_pasta_cmd(pasta)} --etapa {fase} --motivo "
+                      "script_falhou|sem_subagente|tempo_esgotado [--codigo-saida <n>] --detalhe <o que aconteceu>")
+            + ".\n"
             "  A minuta rápida no meio do caminho só por palavra dele: se ele pedir, grave a nova escolha "
-            "(`escolha_do_metodo.py registrar --modo rapida --palavras \"<o que ele escreveu>\"`) e gere de novo.")
+            "(" + _codigo(f"escolha_do_metodo.py registrar --pasta {_pasta_cmd(pasta)} --modo rapida "
+                          "--palavras <o que ele escreveu>") + ") e gere de novo.")
 
 
-def _parada_sem_escolha(porque, problema):
-    return ("PARADA: a minuta ainda não sai, porque o advogado não escolheu como quer a peça.\n"
+def _parada_sem_escolha(porque, problema, pasta=None):
+    return com_frase_marcador("PARADA: a minuta ainda não sai, porque o advogado não escolheu como quer a peça.\n"
             f"  Por quê: {porque}, e {problema}.\n"
             "  O que fazer AGORA: faça ao advogado a pergunta abaixo, com estas palavras, e espere a resposta.\n"
             "  Não escolha por ele, nem por urgência: quem tem pressa é ele, e ele diz.\n\n"
             + "\n".join("    " + linha for linha in PERGUNTA.split("\n")) + "\n\n"
-            "  Com a resposta, grave-a com o `escolha_do_metodo.py registrar --pasta \"<pasta da peça>\" "
-            "--modo rapida|completo --palavras \"<o que ele escreveu>\"` da skill de petição e siga o modo escolhido.\n"
+            "  Com a resposta, grave-a com o "
+            + _codigo(f"escolha_do_metodo.py registrar --pasta {_pasta_cmd(pasta)} --modo rapida|completo "
+                      "--palavras <o que ele escreveu>")
+            + " da skill de petição e siga o modo escolhido.\n"
             "  Pergunte mesmo que o pedido dele fale em pressa ou no método: a escolha vale só como RESPOSTA a esta "
             "pergunta, e o script confere a resposta no registro da conversa. Grave a resposta como ele a escreveu "
             "(«1», «a rápida», «2», «o completo»).")
 
 
-def _parada_etapa(nome):
-    return ("PARADA: o advogado escolheu o MÉTODO COMPLETO, e a minuta com pendências ainda não sai.\n"
+def _parada_etapa(nome, pasta=None):
+    return com_frase_marcador("PARADA: o advogado escolheu o MÉTODO COMPLETO, e a minuta com pendências ainda não sai.\n"
             f"  Falta: {nome}.\n"
             "  O que fazer AGORA: faça essa etapa pelo método (a skill de petição diz como) e registre-a. "
             "Onde a etapa pede a aprovação do advogado, pare e espere por ele.\n"
             "  A minuta rápida no meio do caminho só por palavra dele: se ele pedir, grave a nova escolha "
-            "(`escolha_do_metodo.py registrar --modo rapida --palavras \"<o que ele escreveu>\"`) e gere de novo.")
+            "(" + _codigo(f"escolha_do_metodo.py registrar --pasta {_pasta_cmd(pasta)} --modo rapida "
+                          "--palavras <o que ele escreveu>") + ") e gere de novo.")
 
 
-def _parada_pendencias(gaps):
-    return ("PARADA: o advogado escolheu o MÉTODO COMPLETO, e a peça ainda depende dele. A minuta com "
+def _parada_pendencias(gaps, pasta=None):
+    return com_frase_marcador("PARADA: o advogado escolheu o MÉTODO COMPLETO, e a peça ainda depende dele. A minuta com "
             "pendências não sai sem a resposta dele.\n"
             "  O que fazer AGORA: faça ao advogado a pergunta abaixo, com estas palavras, e espere a resposta.\n"
             "  Não decida por ele: quem escolhe entre a minuta agora e resolver estes pontos é ele. Pela caixa de "
             "perguntas, use o enunciado e a lista inteiros; no Cowork remoto, peça que ele responda digitando.\n\n"
             + "\n".join("    " + linha for linha in pergunta_pendencias(gaps).split("\n")) + "\n\n"
-            "  Resposta 1: grave-a com `escolha_do_metodo.py aceitar-pendencias --pasta \"<pasta da peça>\" --peca "
-            "\"<o mesmo arquivo que o gerador recebeu: o .md, ou o .docx no transformador>\" --palavras \"<o que ele "
-            "escreveu>\"` e gere a minuta de novo.\n"
+            "  Resposta 1: grave-a com "
+            + _codigo(f"escolha_do_metodo.py aceitar-pendencias --pasta {_pasta_cmd(pasta)} --peca "
+                      "<o mesmo arquivo que o gerador recebeu: o .md, ou o .docx no transformador> --palavras "
+                      "<o que ele escreveu>")
+            + " e gere a minuta de novo.\n"
             "  Resposta 2: não grave nada; peça a ele o que falta (a conferência dos julgados na tela «Minha "
             "banca», os dados, a fonte que ele indicar), refaça a etapa travada e siga o método. Se a lista diz que "
             "esta sessão não abre os revisores do Conselho, diga que a revisão do Conselho se faz no Cowork no "
@@ -680,6 +712,205 @@ def pendencias_da_verificacao(pasta, st=None):
         return [verificacao_citacoes.FRASE_SEM_PLANO]
 
 
+
+def _sha256_arquivo(caminho):
+    try:
+        h = hashlib.sha256()
+        with open(caminho, "rb") as fh:
+            for bloco in iter(lambda: fh.read(1 << 20), b""):
+                h.update(bloco)
+        return h.hexdigest()
+    except Exception:
+        return None
+
+
+def origem_da_relacao(docx_path):
+    """Hash do `achados.json` carimbado na Relação, ou None se o .docx não é uma Relação."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(docx_path) as z:
+            xml = z.read("docProps/core.xml").decode("utf-8", "replace")
+    except Exception:
+        return None
+    m = re.search(re.escape(MARCA_RELACAO) + r"([0-9a-f]{64})", xml)
+    return m.group(1) if m else None
+
+
+def estado_da_relacao(anexos, achados_path, base=None):
+    '«em_dia», «ausente» ou «desatualizada»: há entre os anexos da peça uma Relação carimbada com'
+
+
+
+    h = _sha256_arquivo(achados_path) if achados_path else None
+    origens = []
+    for a in anexos or ():
+        arq = str((a or {}).get("arquivo") or "") if isinstance(a, dict) else ""
+        if not arq.lower().endswith(".docx"):
+            continue
+        if base and not os.path.isabs(arq):
+            arq = os.path.join(base, arq)
+        if os.path.isfile(arq):
+            o = origem_da_relacao(arq)
+            if o:
+                origens.append(o)
+    if not origens:
+        return "ausente"
+    return "em_dia" if h and h in origens else "desatualizada"
+
+
+def _achados_da_peca(d_estado, st):
+    'O `achados.json` de onde a Relação sai: o da pasta do registro da peça; sem ele, o da raiz'
+
+    proprio = os.path.join(d_estado, ACHADOS)
+    if os.path.isfile(proprio):
+        return proprio
+    try:
+        import caso_raiz
+        raiz, _ = caso_raiz.resolver(session_id=(st or {}).get("session_id"))
+    except Exception:
+        raiz = None
+    cand = os.path.join(os.path.abspath(raiz), ACHADOS) if raiz else None
+    return cand if cand and os.path.isfile(cand) else None
+
+
+def cita_precedente(texto):
+    'True quando o texto cita julgado, súmula ou tema (o que vai à Relação). A extração é a da'
+
+    if not texto:
+        return False
+    try:
+        import verificacao_citacoes
+        return any(c.get("tipo") in ("julgado", "sumula", "tema")
+                   for c in verificacao_citacoes.extrair(re.sub(r"\n+", "\n\n", texto)))
+    except Exception:
+        return bool(re.search(r"\b(?:REsp|RE|AREsp|AgInt|AgRg|HC|RHC|MS|ADI|ADPF|ARE|Súmula|Tema)\s+"
+                              r"(?:n[º°.]\s*)?\d", texto))
+
+
+def _ha_precedente_escolhido(achados_path):
+    if not achados_path:
+        return False
+    try:
+        with open(achados_path, encoding="utf-8") as fh:
+            dados = json.load(fh)
+    except Exception:
+        return False
+    return any(isinstance(a, dict) and a.get("selected_for_use")
+               for a in ((dados.get("achados") or []) if isinstance(dados, dict) else []))
+
+
+FRASE_RELACAO = {
+    "ausente": ("relação de precedentes não gerada: a peça cita julgado, e no método completo a Relação "
+                "de Precedentes acompanha a minuta"),
+    "desatualizada": ("relação de precedentes desatualizada: a registrada saiu de uma versão anterior da "
+                      "pesquisa (algum julgado foi conferido, vetado ou alterado depois)"),
+    "sem_registro": ("relação de precedentes não gerada: a peça cita julgado, e o registro da pesquisa de "
+                     "jurisprudência não está na pasta da peça nem na raiz do caso"),
+}
+
+
+def relacao_da_peca(pasta, st=None, texto=None):
+    '(estado, frase) da etapa da Relação: «em_dia» ou «nao_se_aplica» com frase None; senão a'
+
+
+    d = _pasta_do_estado(pasta)
+    if d is None:
+        return "nao_se_aplica", None
+    st = st if st is not None else (_estado_da_peca(d) or {})
+    if texto is None:
+        texto = _texto_da_redacao(d, st)
+    achados = _achados_da_peca(d, st)
+    if texto is None:
+
+
+        if not _ha_precedente_escolhido(achados):
+            return "nao_se_aplica", None
+    elif not cita_precedente(texto):
+        return "nao_se_aplica", None
+    if achados is None:
+        return "sem_registro", FRASE_RELACAO["sem_registro"]
+    estado = estado_da_relacao(st.get("anexos") if isinstance(st.get("anexos"), list) else [], achados, base=d)
+    return estado, FRASE_RELACAO.get(estado)
+
+
+
+
+
+
+
+
+PREFIXO_ORDEM_RELACAO = "RELAÇÃO DE PRECEDENTES (etapa do método completo, logo depois da verificação das citações)"
+
+
+def _script_da_skill(skill, nome):
+    'Caminho ABSOLUTO do script `nome` da skill `skill`, para a ordem rodar de qualquer pasta.'
+
+
+    aqui = os.path.dirname(os.path.abspath(__file__))
+    cands = [os.path.join(aqui, "..", "..", skill, "scripts", nome),
+             os.path.join(aqui, "..", "skills", skill, "scripts", nome)]
+    for c in cands:
+        if os.path.isfile(c):
+            return os.path.normpath(c)
+    return os.path.normpath(cands[0])
+
+
+def nome_do_caso(d_estado, st=None):
+    'O nome do caso para a Relação de Precedentes (título e nome do arquivo): o da pasta do caso'
+
+
+    try:
+        import caso_raiz
+        raiz, origem = caso_raiz.resolver(session_id=(st or {}).get("session_id"))
+    except Exception:
+        raiz, origem = None, None
+    base = raiz if raiz and origem in ("env", "sessao") else d_estado
+    return os.path.basename(os.path.normpath(os.path.abspath(base))) or "caso"
+
+
+def instrucao_da_relacao(pasta, st=None, texto=None):
+    'Para o assistente: a ordem de gerar a Relação de Precedentes AGORA, sem esperar o pedido do'
+
+
+
+    reg, _ = ler(pasta)
+    if not reg or reg.get("modo") != "completo":
+        return None
+    d = _pasta_do_estado(pasta)
+    if d is None:
+        return None
+    st = st if st is not None else (_estado_da_peca(d) or {})
+    if not (_feita(st, "verificacao") or _status(st, "verificacao") == "bloqueada"
+            or (etapa_tentada is not None and _tentativa(pasta, "verificacao", st))):
+        return None
+    estado, _frase = relacao_da_peca(pasta, st, texto)
+    if estado in ("em_dia", "nao_se_aplica"):
+        return None
+    achados = _achados_da_peca(d, st)
+    if estado == "sem_registro" or not achados:
+        como = ("ela sai do registro da pesquisa de jurisprudência (o achados.json), que não está na pasta da "
+                "peça nem na raiz do caso: localize-o (ou registre a pesquisa) e gere a Relação a partir dele")
+    else:
+
+
+
+
+
+
+        caso = nome_do_caso(d, st)
+        saida = os.path.join(os.path.abspath(d), f"Relação de Precedentes — {caso}.docx")
+        registro_peca = os.path.join(os.path.abspath(d), PECA_STATE)
+        gerar = (f"python {_citar(_script_da_skill('dissero-visual-law', 'build_precedentes.py'))} "
+                 f"{_citar(os.path.abspath(achados))} -o {_citar(saida)} --caso {_citar(caso)}")
+        anexar = (f"python {_citar(_script_da_skill('dissero-peticao', 'estado_peca.py'))} anexo --state "
+                  f"{_citar(registro_peca)} --arquivo {_citar(saida)}")
+        como = f"{_codigo(gerar)} e registre-a com {_codigo(anexar)}"
+    acao = "gere-a DE NOVO sobre o registro de agora" if estado == "desatualizada" else "gere-a AGORA"
+    return (f"{PREFIXO_ORDEM_RELACAO}: {acao}, sem esperar o advogado pedir e sem perguntar a ele: {como}. "
+            "A relação do Zetema (`gerar_relacao_precedentes`) não a substitui. Para o assistente (não repita "
+            "ao advogado): sem ela, a minuta sai com a pendência «" + (FRASE_RELACAO.get(estado) or "") + "».")
+
+
 def _frase_bloqueada(st, fase, nome, pasta=None):
     """A pendência da etapa que travou, dizendo o que o advogado resolve, sem nome técnico."""
     if fase == "verificacao":
@@ -707,10 +938,10 @@ def _pendencias_do_completo(texto, pasta, reg):
     st = _estado_da_peca(pasta)
     if st is None:
         return [], [], _parada_etapa("começar o método pela skill de petição (o registro das etapas da peça "
-                                     "ainda não existe)")
+                                     "ainda não existe)", pasta)
     for fase, nome in ETAPAS_ANTES_DA_REDACAO:
         if not _feita(st, fase):
-            return [], [], _parada_etapa(nome)
+            return [], [], _parada_etapa(nome, pasta)
     _reg_p, pend_p, parada_p = pesquisa_tentada.exigir(texto, pasta, completo=True)
     if parada_p:
         return [], [], parada_p
@@ -727,9 +958,17 @@ def _pendencias_do_completo(texto, pasta, reg):
     faltam = []
     if etapa_tentada is not None and not _feita(st, "redacao"):
         return [], [], _parada_etapa("a redação registrada no registro de andamento da peça (as etapas depois "
-                                     "dela só se registram com ela concluída)")
+                                     "dela só se registram com ela concluída)", pasta)
     travou_em = None
+    pend_relacao = []
     for fase, nome in ETAPAS_DEPOIS:
+        if fase == ETAPA_RELACAO:
+
+
+            _estado, frase = relacao_da_peca(pasta, st, texto)
+            if frase:
+                pend_relacao.append(frase)
+            continue
         if _feita(st, fase):
             continue
         if etapa_tentada is None:
@@ -744,7 +983,7 @@ def _pendencias_do_completo(texto, pasta, reg):
             continue
         t = _tentativa(pasta, fase, st)
         if t is None:
-            return [], [], _parada_etapa_depois(fase, nome)
+            return [], [], _parada_etapa_depois(fase, nome, pasta)
         pend.append(etapa_tentada.frase(fase, t))
         travou_em = nome
     if not _feita(st, "adversarial") and isinstance(st.get("fases"), dict) and "adversarial" in st["fases"]:
@@ -752,7 +991,19 @@ def _pendencias_do_completo(texto, pasta, reg):
     if faltam:
         pend.append("etapas do método ainda não concluídas: " + ", ".join(faltam))
     pend += pend_p
-    return pend, pend[1:], None
+    gaps = pend[1:]
+    return pend + pend_relacao, gaps, None
+
+
+def _com_ordem_da_relacao(parada, pasta, texto):
+    'A parada da minuta no método completo, com a ordem da Relação quando ela está fora de dia: a'
+
+
+    try:
+        ordem = instrucao_da_relacao(pasta, texto=texto)
+    except Exception:
+        ordem = None
+    return parada + ("\n  Antes disso, sem perguntar ao advogado — " + ordem if ordem else "")
 
 
 def exigir_para_minuta(texto, pasta):
@@ -769,7 +1020,7 @@ def exigir_para_minuta(texto, pasta):
         return [], None
     reg, problema = ler(pasta)
     if reg is None:
-        return [], _parada_sem_escolha(porque, problema)
+        return [], _parada_sem_escolha(porque, problema, pasta)
     citadas = pesquisa_tentada.pendencia_das_sumulas(texto, None, pasta)
     if reg["modo"] == "rapida":
         pend = [f"minuta rápida, por escolha do advogado («{reg['palavras'][:160]}»; {_nota_conferencia(reg)}): "
@@ -778,12 +1029,12 @@ def exigir_para_minuta(texto, pasta):
         return pend + ([citadas] if citadas else []), None
     pend, gaps, parada = _pendencias_do_completo(texto, pasta, reg)
     if parada:
-        return [], parada
+        return [], _com_ordem_da_relacao(parada, pasta, texto)
     if gaps:
         ac = ler_aceite(pasta)
         if (ac is None or ac.get("pendencias_sha") != _sha_lista(gaps) or ac.get("escolha_selo") != reg.get("selo")
                 or ac.get("redacao_sha") != _sha_redacao(pasta) or ac.get("texto_sha") != _sha_texto(texto)):
-            return [], _parada_pendencias(gaps)
+            return [], _com_ordem_da_relacao(_parada_pendencias(gaps, pasta), pasta, texto)
         pend[0] = (f"método completo, por escolha do advogado ({_nota_conferencia(reg)}); a minuta com estas "
                    f"pendências, a pedido dele («{ac['palavras'][:160]}»; {_nota_aceite(ac)})")
     return pend, None
@@ -810,6 +1061,13 @@ def situacao(pasta):
     else:
         (valem if pt else faltam).append("a pesquisa de jurisprudência" + ("" if pt else ", tentada e registrada"))
     for fase, nome in ETAPAS_DEPOIS:
+        if fase == ETAPA_RELACAO:
+            estado, _frase = relacao_da_peca(pasta, st) if st else ("nao_se_aplica", None)
+            if estado == "em_dia":
+                valem.append(nome)
+            elif estado != "nao_se_aplica":
+                faltam.append(nome)
+            continue
         if st and _feita(st, fase):
             valem.append(nome)
         elif st and _status(st, fase) == "bloqueada":
@@ -918,7 +1176,11 @@ def main(argv=None):
         print(json.dumps(out, ensure_ascii=False))
         return 0
     if a.cmd == "situacao":
-        print(json.dumps(dict(situacao(a.pasta), ok=True), ensure_ascii=False))
+        sit = dict(situacao(a.pasta), ok=True)
+        ordem = instrucao_da_relacao(a.pasta) if sit.get("proxima") == dict(ETAPAS_DEPOIS)[ETAPA_RELACAO] else None
+        if ordem:
+            sit["como_proxima"] = ordem
+        print(json.dumps(sit, ensure_ascii=False))
         return 0
     if a.cmd == "aceitar-pendencias":
         return _cmd_aceitar(a)
